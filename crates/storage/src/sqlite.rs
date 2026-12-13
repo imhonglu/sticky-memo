@@ -1,0 +1,406 @@
+use std::{fs, path::Path};
+
+use rusqlite::{Connection, Row, params};
+use sticky_memo_domain::{Note, NoteFilter, NoteId, NotePatch, StickyColor, WindowBounds};
+use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
+
+use crate::{NoteRepository, StorageError, migrations::run_migrations};
+
+pub struct SqliteNoteRepository {
+    conn: Connection,
+}
+
+impl SqliteNoteRepository {
+    pub fn open(path: &Path) -> Result<Self, StorageError> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        Self::initialize(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> Result<Self, StorageError> {
+        Self::initialize(Connection::open_in_memory()?)
+    }
+
+    fn initialize(mut conn: Connection) -> Result<Self, StorageError> {
+        // 자동 저장 중 읽기와 쓰기를 병행하고 일시적인 잠금을 기다린다.
+        // https://sqlite.org/wal.html
+        conn.execute_batch(
+            "PRAGMA busy_timeout = 5000;
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA foreign_keys = ON;",
+        )?;
+        run_migrations(&mut conn)?;
+        Ok(Self { conn })
+    }
+
+    fn require_change(
+        &self,
+        sql: &str,
+        id: NoteId,
+        values: impl rusqlite::Params,
+    ) -> Result<(), StorageError> {
+        if self.conn.execute(sql, values)? == 0 {
+            return Err(StorageError::NoteNotFound(id));
+        }
+        Ok(())
+    }
+}
+
+fn timestamp(value: OffsetDateTime) -> Result<String, StorageError> {
+    // TEXT 정렬이 시간순과 일치하도록 UTC와 고정 소수점 9자리를 사용한다.
+    let utc = value
+        .checked_to_offset(UtcOffset::UTC)
+        .ok_or_else(|| StorageError::InvalidTimestamp(value.to_string()))?;
+    let mut text = utc
+        .format(&Rfc3339)
+        .map_err(|_| StorageError::InvalidTimestamp(value.to_string()))?;
+    text.truncate(19);
+    Ok(format!("{text}.{:09}Z", utc.nanosecond()))
+}
+
+fn parse_time(text: String) -> Result<OffsetDateTime, StorageError> {
+    OffsetDateTime::parse(&text, &Rfc3339).map_err(|_| StorageError::InvalidTimestamp(text))
+}
+
+fn read_note(row: &Row<'_>) -> Result<Note, StorageError> {
+    Ok(Note {
+        id: row.get::<_, String>("id")?.parse()?,
+        body: row.get("body")?,
+        color: row.get::<_, String>("color")?.parse()?,
+        always_on_top: row.get("always_on_top")?,
+        is_open: row.get("is_open")?,
+        bounds: WindowBounds {
+            x: row.get("pos_x")?,
+            y: row.get("pos_y")?,
+            width: row.get("width")?,
+            height: row.get("height")?,
+        },
+        created_at: parse_time(row.get("created_at")?)?,
+        updated_at: parse_time(row.get("updated_at")?)?,
+        deleted_at: row
+            .get::<_, Option<String>>("deleted_at")?
+            .map(parse_time)
+            .transpose()?,
+    })
+}
+
+impl NoteRepository for SqliteNoteRepository {
+    fn list(&self, filter: &NoteFilter) -> Result<Vec<Note>, StorageError> {
+        let search = filter.search.trim();
+        let mut sql = String::from("SELECT notes.* FROM notes WHERE 1");
+        let mut values = Vec::new();
+        if !filter.include_deleted {
+            sql.push_str(" AND deleted_at IS NULL");
+        }
+        if filter.only_open {
+            sql.push_str(" AND is_open = 1");
+        }
+        if let Some(color) = filter.color {
+            sql.push_str(" AND color = ?");
+            values.push(color.as_str().to_owned());
+        }
+        if search.chars().count() >= 3 {
+            sql.push_str(" AND rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?)");
+            values.push(format!("\"{}\"", search.replace('"', "\"\"")));
+        } else if !search.is_empty() {
+            sql.push_str(r" AND body LIKE ? ESCAPE '\'");
+            let literal = search
+                .replace('\\', r"\\")
+                .replace('%', r"\%")
+                .replace('_', r"\_");
+            values.push(format!("%{literal}%"));
+        }
+        sql.push_str(" ORDER BY updated_at DESC, id DESC");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
+        let mut notes = Vec::new();
+        while let Some(row) = rows.next()? {
+            notes.push(read_note(row)?);
+        }
+        Ok(notes)
+    }
+
+    fn get(&self, id: NoteId) -> Result<Option<Note>, StorageError> {
+        let mut stmt = self.conn.prepare("SELECT * FROM notes WHERE id = ?")?;
+        let mut rows = stmt.query([id.to_string()])?;
+        rows.next()?.map(read_note).transpose()
+    }
+
+    fn create(&self, note: &Note) -> Result<Note, StorageError> {
+        let bounds = note.bounds.sanitized();
+        self.conn.execute("INSERT INTO notes
+            (id,body,color,always_on_top,is_open,pos_x,pos_y,width,height,created_at,updated_at,deleted_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![
+                note.id.to_string(),
+                note.body,
+                note.color.as_str(),
+                note.always_on_top,
+                note.is_open,
+                bounds.x,
+                bounds.y,
+                bounds.width,
+                bounds.height,
+                timestamp(note.created_at)?,
+                timestamp(note.updated_at)?,
+                note.deleted_at.map(timestamp).transpose()?,
+            ])?;
+        Ok(Note {
+            bounds,
+            ..note.clone()
+        })
+    }
+
+    fn update(
+        &self,
+        id: NoteId,
+        patch: &NotePatch,
+        now: OffsetDateTime,
+    ) -> Result<Note, StorageError> {
+        let bounds = patch.bounds.map(WindowBounds::sanitized);
+        let mut stmt = self.conn.prepare(
+            "UPDATE notes SET
+            body = coalesce(?1,body), color = coalesce(?2,color),
+            always_on_top = coalesce(?3,always_on_top), is_open = coalesce(?4,is_open),
+            pos_x = CASE WHEN ?5 THEN ?6 ELSE pos_x END,
+            pos_y = CASE WHEN ?5 THEN ?7 ELSE pos_y END,
+            width = coalesce(?8,width), height = coalesce(?9,height),
+            updated_at = ?10 WHERE id = ?11 RETURNING *",
+        )?;
+        let mut rows = stmt.query(params![
+            patch.body,
+            patch.color.map(StickyColor::as_str),
+            patch.always_on_top,
+            patch.is_open,
+            bounds.is_some(),
+            bounds.and_then(|b| b.x),
+            bounds.and_then(|b| b.y),
+            bounds.map(|b| b.width),
+            bounds.map(|b| b.height),
+            timestamp(now)?,
+            id.to_string()
+        ])?;
+        read_note(rows.next()?.ok_or(StorageError::NoteNotFound(id))?)
+    }
+
+    fn soft_delete(&self, id: NoteId, now: OffsetDateTime) -> Result<(), StorageError> {
+        self.require_change(
+            "UPDATE notes SET deleted_at = ?1, updated_at = ?1, is_open = 0 WHERE id = ?2",
+            id,
+            params![timestamp(now)?, id.to_string()],
+        )
+    }
+
+    fn restore(&self, id: NoteId, now: OffsetDateTime) -> Result<Note, StorageError> {
+        let mut stmt = self.conn.prepare("UPDATE notes SET deleted_at = NULL, updated_at = ?, is_open = 1 WHERE id = ? RETURNING *")?;
+        let mut rows = stmt.query(params![timestamp(now)?, id.to_string()])?;
+        read_note(rows.next()?.ok_or(StorageError::NoteNotFound(id))?)
+    }
+
+    fn purge(&self, id: NoteId) -> Result<(), StorageError> {
+        self.require_change("DELETE FROM notes WHERE id = ?", id, [id.to_string()])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
+
+    fn search(repo: &SqliteNoteRepository, query: &str) -> Vec<Note> {
+        repo.list(&NoteFilter {
+            search: query.into(),
+            ..NoteFilter::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn file_database_uses_wal_and_persists_notes() {
+        let dir = crate::temp_dir();
+        let path = dir.join("data/sticky-memo.sqlite");
+        let repo = SqliteNoteRepository::open(&path).unwrap();
+        let mode: String = repo
+            .conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        for (sql, expected) in [
+            ("PRAGMA synchronous", 1),
+            ("PRAGMA foreign_keys", 1),
+            ("PRAGMA busy_timeout", 5000),
+        ] {
+            assert_eq!(
+                repo.conn
+                    .query_row(sql, [], |row| row.get::<_, i32>(0))
+                    .unwrap(),
+                expected
+            );
+        }
+        let note = Note::new("메모", StickyColor::Sky, NOW);
+        repo.create(&note).unwrap();
+        drop(repo);
+        let repo = SqliteNoteRepository::open(&path).unwrap();
+        assert_eq!(repo.get(note.id).unwrap(), Some(note));
+        drop(repo);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn create_and_patch_sanitize_bounds_and_preserve_unset_fields() {
+        let repo = SqliteNoteRepository::open_in_memory().unwrap();
+        let mut note = Note::new("원본", StickyColor::Mint, NOW);
+        note.bounds.x = Some(5.);
+        note.bounds.width = -1.;
+        let created = repo.create(&note).unwrap();
+        assert_eq!(created.bounds, note.bounds.sanitized());
+        assert_eq!(repo.get(note.id).unwrap(), Some(created));
+        let bounds = WindowBounds {
+            x: Some(f32::NAN),
+            y: Some(-10.),
+            width: 400.,
+            height: 0.,
+        };
+        let patch = NotePatch {
+            body: Some("수정".into()),
+            color: Some(StickyColor::Rose),
+            always_on_top: Some(true),
+            is_open: Some(false),
+            bounds: Some(bounds),
+        };
+        let later = NOW + time::Duration::nanoseconds(1);
+        let saved = repo.update(note.id, &patch, later).unwrap();
+        assert_eq!(saved.bounds, bounds.sanitized());
+        assert_eq!((saved.created_at, saved.updated_at), (NOW, later));
+        assert_eq!(saved.color, StickyColor::Rose);
+        assert_eq!(saved.body, "수정");
+        assert!(saved.always_on_top && !saved.is_open);
+        assert_eq!(
+            repo.update(note.id, &NotePatch::default(), later).unwrap(),
+            saved
+        );
+        assert_eq!(repo.get(note.id).unwrap(), Some(saved));
+    }
+
+    #[test]
+    fn trash_restore_and_purge() {
+        let repo = SqliteNoteRepository::open_in_memory().unwrap();
+        let note = Note::new("주간회의록", StickyColor::Sky, NOW);
+        let id = note.id;
+        repo.create(&note).unwrap();
+        repo.soft_delete(id, NOW).unwrap();
+        assert_eq!(search(&repo, "회의록"), Vec::<Note>::new());
+        let deleted = repo.get(id).unwrap().unwrap();
+        assert_eq!(deleted.deleted_at, Some(NOW));
+        assert!(!deleted.is_open);
+        let filter = NoteFilter {
+            include_deleted: true,
+            search: "회의록".into(),
+            ..NoteFilter::default()
+        };
+        assert_eq!(repo.list(&filter).unwrap(), [deleted]);
+        assert_eq!(repo.restore(id, NOW).unwrap(), note);
+        assert_eq!(search(&repo, "회의록"), [note]);
+        repo.purge(id).unwrap();
+        assert_eq!(repo.get(id).unwrap(), None);
+        let count: i64 = repo
+            .conn
+            .query_row(
+                "SELECT count(*) FROM notes_fts WHERE notes_fts MATCH '회의록'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn missing_notes_return_the_requested_id() {
+        let repo = SqliteNoteRepository::open_in_memory().unwrap();
+        let id = NoteId::new();
+        for result in [
+            repo.update(id, &NotePatch::default(), NOW).map(drop),
+            repo.soft_delete(id, NOW),
+            repo.restore(id, NOW).map(drop),
+            repo.purge(id),
+        ] {
+            assert!(matches!(result,Err(StorageError::NoteNotFound(found)) if found == id));
+        }
+    }
+
+    #[test]
+    fn trigram_matches_korean_substrings_and_literal_syntax_after_update() {
+        let repo = SqliteNoteRepository::open_in_memory().unwrap();
+        let note = Note::new("주간회의록정리", StickyColor::Mint, NOW);
+        repo.create(&note).unwrap();
+        assert_eq!(
+            search(&repo, "  회의록 ").as_slice(),
+            std::slice::from_ref(&note)
+        );
+        let patch = NotePatch {
+            body: Some("새프로젝트명 \"*()".into()),
+            ..NotePatch::default()
+        };
+        let updated = repo.update(note.id, &patch, NOW).unwrap();
+        assert_eq!(search(&repo, "회의록"), Vec::<Note>::new());
+        for query in ["프로젝트", "\"*()"] {
+            assert_eq!(
+                search(&repo, query).as_slice(),
+                std::slice::from_ref(&updated)
+            );
+        }
+    }
+
+    #[test]
+    fn short_search_escapes_like_wildcards() {
+        let repo = SqliteNoteRepository::open_in_memory().unwrap();
+        let note = Note::new("내일메모장 %_\\", StickyColor::Sky, NOW);
+        repo.create(&note).unwrap();
+        repo.create(&Note::new("기타", StickyColor::Sky, NOW))
+            .unwrap();
+        for query in ["메모", "일", "%", "_", "\\"] {
+            assert_eq!(search(&repo, query).as_slice(), std::slice::from_ref(&note));
+        }
+    }
+
+    #[test]
+    fn filters_combine_and_order_by_time_then_id() {
+        let repo = SqliteNoteRepository::open_in_memory().unwrap();
+        let mut first = Note::new("회의록", StickyColor::Mint, NOW);
+        first.id = "00000000-0000-7000-8000-000000000001".parse().unwrap();
+        let mut second = Note::new("회의록", StickyColor::Mint, NOW);
+        second.is_open = false;
+        let third = Note::new(
+            "회의록",
+            StickyColor::Sky,
+            NOW + time::Duration::nanoseconds(1),
+        );
+        for note in [&first, &second, &third] {
+            repo.create(note).unwrap();
+        }
+        assert_eq!(search(&repo, "  "), [third, second, first.clone()]);
+        let filter = NoteFilter {
+            only_open: true,
+            color: Some(StickyColor::Mint),
+            search: "회의록".into(),
+            include_deleted: false,
+        };
+        assert_eq!(repo.list(&filter).unwrap(), [first]);
+    }
+
+    #[test]
+    fn invalid_stored_timestamp_is_reported() {
+        let repo = SqliteNoteRepository::open_in_memory().unwrap();
+        let note = Note::new("", StickyColor::Mint, NOW);
+        repo.create(&note).unwrap();
+        repo.conn
+            .execute("UPDATE notes SET updated_at = 'bad'", [])
+            .unwrap();
+        assert!(
+            matches!(repo.get(note.id),Err(StorageError::InvalidTimestamp(value)) if value=="bad")
+        );
+    }
+}
