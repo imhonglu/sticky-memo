@@ -1,0 +1,63 @@
+# 에이전트 작업 지침
+
+저장소 전체에 적용하는 Rust·GPUI 변경·검증 규칙입니다. 명령은 저장소 루트에서 실행하며, 최초 설치와 실행 안내는 [README.md](README.md)를 따릅니다.
+
+## 작업 원칙
+
+- 현재 작업 브랜치에서 요청 범위만 검증 단위로 수정하고 사용자 변경을 보존합니다.
+- 기본값과 최신 안정 버전을 우선합니다. 비기본 설정·우회·버전 고정에는 목적, 유지 이유, 공식 링크를 주석이나 인접 README에 남깁니다.
+- `main`에 직접 푸시하지 않으며 작업 브랜치에서 PR로 반영합니다. 비밀정보·로컬 DB(`*.sqlite`)·`.portable` 파일은 커밋하지 않습니다.
+- 잠금 파일(`Cargo.lock`, `mise.lock`)은 직접 편집하지 않고 `cargo`·`mise`로 재생성합니다.
+- 커밋 훅(`--no-verify`)은 우회하지 않습니다.
+
+## 명령
+
+도구 버전과 태스크 정본은 [mise.toml](mise.toml)입니다.
+
+| 명령 | 용도 |
+| --- | --- |
+| `mise install` | `mise.lock` 기준 Rust 툴체인과 품질 도구 설치 |
+| `lefthook install` | Git 훅(`.git/hooks`) 연결 |
+| `mise run fix` | TOML·Rust 포맷과 Clippy 자동 수정 |
+| `mise run check` | `taplo` → `rustfmt` → `typos` → `clippy(-D warnings)` → `cargo-deny` → `cargo-nextest` 전체 검증 |
+| `mise run test` | `cargo-nextest`로 워크스페이스 테스트 실행 |
+| `mise run dev` | GPUI 데스크톱 앱 실행 |
+| `mise run update` | 개발 도구·`mise.lock`·`Cargo.lock` 갱신 |
+
+단일 크레이트만 빠르게 검증할 때는 `cargo nextest run -p <패키지명>`을 사용합니다(`sticky-memo-domain`, `sticky-memo-storage`, `sticky-memo-platform`, `sticky-memo-app`).
+
+## 저장소 구조와 의존 방향
+
+```text
+sticky-memo-app (crates/app)         GPUI(gpui-kit) 멀티 윈도우 UI·상태 조율·바이너리
+  ├── sticky-memo-storage            SQLite WAL + FTS5 trigram 영속성·경로 해석·.md 내보내기
+  │     └── sticky-memo-domain       순수 비즈니스 모델·체크리스트 파싱·창 좌표 클램핑
+  └── sticky-memo-platform           Win32 FFI·트레이·단축키·단일 인스턴스·macOS 개발 어댑터
+        └── sticky-memo-domain
+```
+
+- `crates/domain`은 OS·파일시스템·DB·UI 의존을 두지 않습니다.
+- `crates/storage`는 SQL과 영속성만 담당하고 UI·Win32를 알지 못합니다.
+- `crates/platform`은 Windows 전용 코드를 `#[cfg(target_os = "windows")]`로 격리하고, macOS 개발 환경에서도 컴파일·실행되도록 비-Windows 구현을 함께 유지합니다.
+- `crates/app`에 SQL 문자열이나 Win32 FFI를 직접 두지 않습니다.
+
+상세 설계는 [docs/architecture.md](docs/architecture.md), Rust 입문자 기준 작성 규칙은 [docs/conventions.md](docs/conventions.md), Windows 패키징은 [packaging/README.md](packaging/README.md)에 둡니다.
+
+## 작성·안전 규칙
+
+- **오류 처리**: 라이브러리 크레이트(`domain`, `storage`, `platform`)는 `thiserror`로 구조화된 오류 열거형을 노출하고, 앱 경계(`app`)만 `anyhow::Result`를 사용합니다.
+- **패닉 금지**: 프로덕션 코드에서 `unwrap()`, `expect()`, `panic!()`, `dbg!()`를 금지합니다([Cargo.toml](Cargo.toml)의 `[workspace.lints.clippy]`). 테스트 코드만 [clippy.toml](clippy.toml)로 예외 허용합니다.
+- **`unsafe` 경계**: `domain`·`storage`·`app`은 `#![forbid(unsafe_code)]`를 유지합니다. `platform`의 Win32 FFI 지점에만 `#[expect(unsafe_code, reason = "...")]`와 `// SAFETY:` 주석을 함께 기재해 허용합니다.
+- **린트 예외**: `#[allow(...)]` 대신 `#[expect(..., reason = "...")]`를 우선합니다.
+- **macOS 개발 빌드**: Xcode 미설치 macOS에서도 빌드되도록 `crates/app/Cargo.toml`은 macOS 타깃에 `gpui-pre-platform`의 `runtime_shaders` 피처를 연결합니다.
+
+검사 설정 정본은 [Cargo.toml](Cargo.toml)·[rustfmt.toml](rustfmt.toml)·[clippy.toml](clippy.toml)·[deny.toml](deny.toml)·[taplo.toml](taplo.toml)·[typos.toml](typos.toml)·[lefthook.yml](lefthook.yml)입니다.
+
+## 검증 및 완료 조건
+
+파일을 변경한 작업은 완료 전에 아래를 순서대로 확인합니다.
+
+1. `mise run fix`로 포맷·자동 수정을 정리합니다.
+2. 계약이나 구조가 바뀌었으면 관련 문서(`README.md`, `docs/`)와 테스트를 함께 갱신합니다.
+3. `mise run check` 전체 통과를 확인합니다. CI([ci.yml](.github/workflows/ci.yml))는 `windows-latest`와 `macos-latest`에서 동일한 `mise run check`를 실행합니다.
+4. Windows 전용 코드(`#[cfg(target_os = "windows")]`)를 수정했으나 macOS에서 실기 실행하지 못한 경우, 미검증 범위와 원인을 보고합니다.

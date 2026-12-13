@@ -1,0 +1,22 @@
+# Cargo 빌드 산출물
+/target/
+
+# Windows 포터블/로컬 실행 시 생성되는 개발용 DB·로그
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.log
+.portable
+
+# OS·편집기 메타데이터
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+
+# 로컬 환경 오버라이드
+.env
+.env.local
+mise.local.toml

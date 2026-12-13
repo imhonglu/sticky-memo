@@ -1,0 +1,67 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+sticky-memo-domain = { path = "crates/domain" }
+sticky-memo-storage = { path = "crates/storage" }
+sticky-memo-platform = { path = "crates/platform" }
+
+anyhow = "1.0.105"
+crossbeam-channel = "0.5.17"
+directories = "6.0.0"
+global-hotkey = "0.11.0"
+gpui-kit = { version = "0.13.0", default-features = false, features = [
+  "gpui-pre",
+  "component",
+  "assets",
+] }
+# Command Line Tools만 설치된 macOS(Xcode 미설치)에서도 xcrun metal 없이 개발 빌드할 수 있게 런타임 셰이더 컴파일을 활성화합니다.
+# 참고: https://crates.io/crates/gpui-pre-platform
+gpui-pre-platform = { version = "=0.3.16", features = ["runtime_shaders"] }
+raw-window-handle = "0.6.2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "parsing", "serde"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# Linux 전용 libappindicator/GTK3 기본 피처를 제외하고 Windows·macOS 네이티브 트레이만 사용합니다.
+# 참고: https://crates.io/crates/tray-icon
+tray-icon = { version = "0.28.0", default-features = false }
+uuid = { version = "1.29.3", features = ["v7", "serde"] }
+windows = { version = "0.101.0", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+] }
+winresource = "0.1.34"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+todo = "warn"
+# UI 스타일 빌더와 도메인 매핑에서 빈번히 발생하는 과도한 페단틱 경고만 선별 완화합니다.
+# 참고: https://rust-lang.github.io/rust-clippy/master/index.html
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

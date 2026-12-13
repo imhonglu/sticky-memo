@@ -1,0 +1,50 @@
+# 로컬과 CI에서 사용할 Rust 툴체인과 품질 도구 버전·태스크를 단일 정본으로 관리합니다.
+# Rust 버전을 rust-toolchain.toml에 중복 선언하지 않고 mise.toml로 일원화합니다.
+#
+# 참고: https://mise.jdx.dev/configuration.html
+# 참고: https://mise.jdx.dev/lang/rust.html
+
+[tools]
+# default 프로파일은 rustc·cargo·rustfmt·clippy를 함께 설치합니다.
+# 참고: https://mise.jdx.dev/lang/rust.html
+rust = { version = "1.100.1", profile = "default" }
+cargo-nextest = "0.9.152"
+cargo-deny = "0.22.3"
+typos = "1.53.0"
+taplo = "0.10.0"
+lefthook = "2.3.2"
+
+[tasks.fix]
+description = "TOML·Rust 포맷과 Clippy 자동 수정"
+run = [
+  "taplo fmt",
+  "cargo fmt --all",
+  "cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged",
+]
+
+[tasks.check]
+description = "포맷 → 철자 → 린트·타입 → 공급망·라이선스 → 테스트 전체 검증"
+run = [
+  "taplo fmt --check",
+  "cargo fmt --all -- --check",
+  "typos",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+  "cargo deny check",
+  "cargo nextest run --workspace",
+]
+
+[tasks.test]
+description = "워크스페이스 전체 테스트 실행 (cargo-nextest)"
+run = "cargo nextest run --workspace"
+
+[tasks.dev]
+description = "GPUI 스티키 메모 데스크톱 앱 실행"
+run = "cargo run -p sticky-memo-app"
+
+[tasks.update]
+description = "개발 도구와 Cargo 의존성 최신 버전 갱신"
+run = [
+  "mise use --pin --path mise.toml cargo-nextest@latest cargo-deny@latest typos@latest taplo@latest lefthook@latest",
+  "mise lock --platform macos-arm64,windows-x64",
+  "cargo update",
+]

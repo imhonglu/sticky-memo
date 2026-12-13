@@ -1,0 +1,39 @@
+# Node.js 없이 순수 바이너리 훅으로 커밋 전 포맷·철자와 커밋 메시지 형식을 검증합니다.
+# 최초 설치 시 `lefthook install`로 .git/hooks에 연결합니다.
+#
+# 참고: https://lefthook.dev/configuration/
+
+pre-commit:
+  parallel: true
+  commands:
+    rustfmt:
+      glob: "*.rs"
+      run: cargo fmt --all -- --check
+    taplo:
+      glob: "*.toml"
+      run: taplo fmt --check {staged_files}
+    typos:
+      run: typos {staged_files}
+
+commit-msg:
+  commands:
+    conventional-commits:
+      run: |
+        msg=$(head -n 1 "{1}")
+        case "$msg" in
+          Merge\ *|Revert\ *|fixup!*) exit 0 ;;
+        esac
+        if ! printf '%s\n' "$msg" | grep -Eq '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._-]+\))?(!)?: .+'; then
+          echo "커밋 메시지 첫 줄은 Conventional Commits 형식이어야 합니다. (예: feat(storage): FTS5 한글 검색 추가)" >&2
+          exit 1
+        fi
+
+pre-push:
+  commands:
+    protect-main:
+      run: |
+        branch=$(git rev-parse --abbrev-ref HEAD)
+        if [ "$branch" = "main" ]; then
+          echo "main 브랜치에 직접 푸시할 수 없습니다. 작업 브랜치에서 PR을 생성하세요." >&2
+          exit 1
+        fi

@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # mise.toml을 단일 정본으로 사용해 로컬과 CI의 Rust·도구 버전을 일치시킵니다.
+      # 참고: https://github.com/jdx/mise-action
+      - uses: jdx/mise-action@v2
+        with:
+          install_args: --locked
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run full workspace checks
+        run: mise run check

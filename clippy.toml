@@ -1,0 +1,9 @@
+# 테스트 코드에서는 실패 메시지를 담은 expect/unwrap과 panic을 허용하고
+# 프로덕션 코드에서만 엄격히 차단하기 위한 Clippy 설정입니다.
+#
+# 참고: https://doc.rust-lang.org/clippy/lint_configuration.html
+
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-in-tests = true

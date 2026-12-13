@@ -1,0 +1,17 @@
+[package]
+name = "sticky-memo-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+directories.workspace = true
+rusqlite.workspace = true
+sticky-memo-domain.workspace = true
+thiserror.workspace = true
+time.workspace = true
+
+[lints]
+workspace = true

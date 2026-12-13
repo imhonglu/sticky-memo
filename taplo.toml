@@ -1,0 +1,9 @@
+# Cargo.toml·mise.toml 등 TOML 파일의 정렬과 줄바꿈 일관성을 강제합니다.
+#
+# 참고: https://taplo.tamasfe.dev/configuration/formatting-options.html
+
+[formatting]
+column_width = 100
+indent_string = "  "
+reorder_arrays = false
+reorder_keys = false

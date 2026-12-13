@@ -1,0 +1,16 @@
+# Rust·Markdown·TOML 문서의 영문 오타를 자동 검사합니다.
+# 잠금 파일과 빌드 산출물은 생성물이므로 검사 대상에서 제외합니다.
+#
+# 참고: https://github.com/crate-ci/typos/blob/master/docs/reference.md
+
+[files]
+extend-exclude = ["Cargo.lock", "mise.lock", "target/"]
+
+[default.extend-identifiers]
+# Windows API / GPUI / SQLite 고유 약어
+HWND = "HWND"
+HMONITOR = "HMONITOR"
+DWM = "DWM"
+IME = "IME"
+FTS = "FTS"
+WAL = "WAL"

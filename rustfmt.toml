@@ -1,0 +1,7 @@
+# Rust 2024 스타일 기본값을 따르며 가독성이 높은 축약 문법만 활성화합니다.
+# unstable 옵션은 stable 툴체인에서 경고를 유발하므로 사용하지 않습니다.
+#
+# 참고: https://rust-lang.github.io/rustfmt/
+
+use_field_init_shorthand = true
+use_try_shorthand = true

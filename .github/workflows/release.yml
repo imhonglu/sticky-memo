@@ -1,0 +1,48 @@
+name: Release (Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Build Windows Portable & Installer
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v2
+        with:
+          install_args: --locked
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release -p sticky-memo-app
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $stage = "dist/sticky-memo-portable"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/sticky-memo.exe" "$stage/sticky-memo.exe"
+          New-Item -ItemType File -Force -Path "$stage/.portable" | Out-Null
+          Copy-Item "README.md" "$stage/README.md"
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/sticky-memo-windows-x64-portable.zip" -Force
+
+      # 설치형 인스톨러(.msi / NSIS .exe) 패키징은 packaging/ 스크립트 확정 후 활성화합니다.
+      # 참고: https://wixtoolset.org/docs/tools/wixexe/
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sticky-memo-windows-x64-portable
+          path: dist/sticky-memo-windows-x64-portable.zip
