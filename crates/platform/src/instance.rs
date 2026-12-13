@@ -1,0 +1,141 @@
+use crate::PlatformError;
+
+#[derive(Debug)]
+pub struct SingleInstanceGuard {
+    #[cfg(target_os = "windows")]
+    handle: windows::Win32::Foundation::HANDLE,
+    #[cfg(not(target_os = "windows"))]
+    id: String,
+    #[cfg(not(target_os = "windows"))]
+    file: std::fs::File,
+}
+
+impl SingleInstanceGuard {
+    pub fn acquire(app_id: &str) -> Result<Self, PlatformError> {
+        let id = app_id.replace(
+            |c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '.'),
+            "_",
+        );
+        Self::lock(&id)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod portable {
+    use std::collections::HashSet;
+    use std::fs::{File, TryLockError};
+    use std::sync::{LazyLock, Mutex, PoisonError};
+
+    use super::{PlatformError, SingleInstanceGuard};
+
+    static ACTIVE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+    impl SingleInstanceGuard {
+        pub(super) fn lock(id: &str) -> Result<Self, PlatformError> {
+            let mut active = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
+            if active.contains(id) {
+                return Err(PlatformError::AlreadyRunning);
+            }
+            // 파일을 지우면 다른 프로세스가 같은 경로에 별도의 잠금 파일을 만들 수 있다.
+            let file = File::options()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(std::env::temp_dir().join(format!("{id}.lock")))?;
+            file.try_lock().map_err(|error| match error {
+                TryLockError::WouldBlock => PlatformError::AlreadyRunning,
+                TryLockError::Error(error) => PlatformError::Io(error),
+            })?;
+            active.insert(id.to_owned());
+            Ok(Self {
+                id: id.to_owned(),
+                file,
+            })
+        }
+    }
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            let mut active = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = self.file.unlock();
+            active.remove(&self.id);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win32 {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::core::HSTRING;
+
+    use super::{PlatformError, SingleInstanceGuard};
+
+    impl SingleInstanceGuard {
+        pub(super) fn lock(id: &str) -> Result<Self, PlatformError> {
+            let name = HSTRING::from(format!("Local\\{id}"));
+            #[expect(unsafe_code, reason = "Win32 FFI: 이름 있는 뮤텍스 생성 및 상태 확인")]
+            // SAFETY: name은 호출 중 유효한 UTF-16 문자열이며 기본 보안 속성을 사용한다.
+            let (handle, status) = unsafe {
+                let handle = CreateMutexW(None, false, &name)
+                    .map_err(|err| std::io::Error::other(err.to_string()))?;
+                (handle, GetLastError())
+            };
+            let guard = Self { handle };
+            if status == ERROR_ALREADY_EXISTS {
+                return Err(PlatformError::AlreadyRunning);
+            }
+            Ok(guard)
+        }
+    }
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            #[expect(unsafe_code, reason = "Win32 FFI: 뮤텍스 핸들 해제")]
+            // SAFETY: 성공한 CreateMutexW 호출에서 받은 핸들을 한 번만 닫는다.
+            let _ = unsafe { CloseHandle(self.handle) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_is_blocked_until_drop() {
+        let id = format!("sticky-memo/test-{}", std::process::id());
+        let guard = SingleInstanceGuard::acquire(&id).unwrap();
+        assert!(matches!(
+            SingleInstanceGuard::acquire(&id),
+            Err(PlatformError::AlreadyRunning)
+        ));
+        drop(guard);
+        let _again = SingleInstanceGuard::acquire(&id).unwrap();
+    }
+
+    #[test]
+    fn another_process_cannot_acquire_the_same_id() {
+        const CHILD_ID: &str = "STICKY_MEMO_TEST_CHILD_LOCK_ID";
+        if let Ok(id) = std::env::var(CHILD_ID) {
+            assert!(matches!(
+                SingleInstanceGuard::acquire(&id),
+                Err(PlatformError::AlreadyRunning)
+            ));
+            return;
+        }
+
+        let id = format!("sticky-memo-process-{}", std::process::id());
+        let _guard = SingleInstanceGuard::acquire(&id).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "instance::tests::another_process_cannot_acquire_the_same_id",
+            ])
+            .env(CHILD_ID, id)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}
