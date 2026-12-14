@@ -29,10 +29,10 @@ sticky-memo-app (GPUI UI, 바이너리)
   └── sticky-memo-domain (순수 모델, 마크다운, 창 좌표 규칙 — app 직접 의존)
 ```
 
-- **`domain`**: OS, 파일시스템, DB, GPUI 의존성이 전혀 없는 순수 Rust 크레이트입니다. 새 업무 규칙이나 데이터 불변식은 항상 여기부터 정의합니다.
-- **`storage`**: `NoteRepository` 트레이트와 SQLite 구현을 소유합니다. UI나 Win32 코드를 알지 못합니다.
-- **`platform`**: OS별 API를 트레이트와 `#[cfg(target_os = "windows")]` 뒤로 숨깁니다. macOS에서도 `cargo run`과 UI 개발이 가능하도록 비-Windows 구현(개발 어댑터)을 함께 유지합니다.
-- **`app`**: `gpui-kit` 기반 멀티 윈도우 UI와 상태 조율(`AppStore`)만 담당합니다. SQL 문자열이나 Win32 FFI를 직접 작성하지 않습니다.
+- `domain`은 OS, 파일시스템, DB, GPUI에 의존하지 않습니다. `domain/src/note.rs`의 `Note`처럼 불변식을 먼저 정의합니다. `can_edit`와 `can_soft_delete`는 활성 메모에, `can_restore`는 휴지통의 메모에만 참입니다. 창의 열림 여부는 이 조건에 영향을 주지 않습니다.
+- `storage`는 `NoteRepository` 계약을 구현합니다. 메모를 읽은 뒤 상태가 바뀔 수 있으므로 `storage/src/sqlite.rs`에서 쓰기 문의 `WHERE`에 삭제 상태 조건을 넣어 원자적으로 강제합니다. ID만으로 영구 삭제하는 `purge`는 예외입니다.
+- `platform`은 자동 실행에 `AutoStart` 트레이트를, 창 제어와 모니터 조회에 타깃별 함수(`window.rs`)를 사용합니다. 단일 인스턴스·트레이·전역 단축키는 각각 `instance.rs`, `tray.rs`, `hotkey.rs`의 구조체로 감쌉니다. Windows 전용 코드는 `#[cfg(target_os = "windows")]`로 격리하고 macOS 개발용 구현을 함께 유지합니다.
+- `app`은 GPUI 창과 공유 상태를 조율합니다. 색상 식별자는 `domain`에 두고 팔레트·다크 판정·한국어 라벨은 `app/src/theme.rs`에 둡니다. SQL이나 Win32 FFI를 직접 작성하지 않습니다.
 
 > **왜 크레이트를 나누는가?**
 > `gpui-kit`은 그래픽·UI 의존성이 커서 첫 컴파일과 재링크 비용이 큽니다. `domain`, `storage`, `platform`을 분리하면 업무 로직과 SQLite 검색 테스트(`cargo nextest run -p sticky-memo-domain -p sticky-memo-storage`)가 GPUI를 다시 빌드하지 않고 수 초 안에 끝납니다.
@@ -70,13 +70,14 @@ sticky-memo-app (GPUI UI, 바이너리)
 - **`use` 정렬과 메서드 공백**: `use` 블록은 `std` → 외부 크레이트 → 워크스페이스 크레이트 → `crate::`/`super::` 순으로 그룹화하고, `impl` 블록 내 메서드 선언 사이에는 빈 줄 1줄을 유지합니다.
 - **`rustdoc`과 주석 문체**: 크레이트 루트(`src/lib.rs`)에는 `//!` 역할 요약을, 공개 타입·트레이트·함수에는 `///` 한 문장 요약을 남깁니다. 저장소 전체 주석 문체는 `~합니다.` 합쇼체로 통일하며 `mise run doc`(`RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps`)으로 깨진 링크를 차단합니다.
 - **테스트 임시 자원 정리**: 파일·디렉터리를 생성하는 테스트는 실패 시에도 잔여물이 남지 않도록 `Drop` 가드(RAII)로 자동 정리합니다.
+  - 비-Windows 환경의 `crates/platform/src/instance.rs` 테스트는 가드를 해제해도 잠금 파일을 남깁니다. 파일을 지우면 기존 파일을 연 프로세스와 같은 경로에 새 파일을 만든 프로세스가 서로 다른 파일을 잠가 중복 실행을 막지 못할 수 있습니다.
 
 ### UI·문서 통일 용어
 
 | 용어 | 의미 | 지양 표현 |
 | --- | --- | --- |
 | 허브 창 | 전체 메모 목록·검색 창(`NoteHubView`) | 허브, 메인 창, `NoteHub` |
-| 스티키 창 | 메모 하나를 띄우는 플로팅 창(`StickyNoteView`) | 메모 창, `StickyNote` |
+| 스티키 창 | 메모 하나를 띄우는 플로팅 창(`StickyNoteView`) | `StickyNote` |
 | 새 메모 | 메모 생성 동작·메뉴 이름 | 메모 추가, 새 노트 |
 | 항상 위에 표시 | 창을 다른 창 위에 고정하는 기능 | 항상 위, 핀 고정 |
 | 자동 저장 | 디바운스 기반 본문·좌표 저장 | 자동저장, 실시간 저장 |
@@ -89,9 +90,9 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 | --- | --- | --- |
 | `Entity<T>` | GPUI가 소유하는 상태 핸들 (React Context + Store 참조와 유사) | `entity.read(cx)`로 읽고 `entity.update(cx, \|state, cx\| { ... cx.notify(); })`로 갱신 |
 | `cx.notify()` | 해당 엔티티와 이를 구독(`cx.observe`)하는 뷰의 재렌더 예약 | 상태 변경 후 호출하지 않으면 화면이 갱신되지 않음 |
-| `cx.observe(&store, ...)` | 다른 엔티티 변경 구독 (멀티 스티키 창 간 실시간 동기화의 핵심) | `Vec<Subscription>` 필드에 보관해야 드롭되지 않음 |
+| `cx.observe(&store, ...)` | 다른 엔티티 변경 구독 (여러 스티키 창 간 실시간 동기화의 핵심) | `Vec<Subscription>` 필드에 보관해야 드롭되지 않음 |
 | `InputState` + `Input` | 허브 창 검색어 입력 상태(엔티티)와 렌더 요소 | 뷰 필드에 `Entity<InputState>`로 유지해 커서·IME 조합 상태 보존 |
-| `TextareaState` + `Textarea` | 스티키 창 멀티라인 본문 편집 상태(엔티티)와 렌더 요소 | 뷰 필드에 `Entity<TextareaState>`로 유지하고 변경 이벤트로 자동 저장 예약 |
+| `TextareaState` + `base::Textarea` | 스티키 창 멀티라인 본문 편집 상태(엔티티)와 렌더 요소 | 뷰 필드에 `Entity<TextareaState>`로 유지하고 변경 이벤트로 자동 저장 예약 |
 | `Root` | 팝오버·모달·알림 오버레이를 담당하는 최상위 창 래퍼 | `gpui_kit::open_window`가 자동으로 감싸 줌 |
 
 ### Windows IME(한글 입력) 주의사항
@@ -105,10 +106,10 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 
 | 계층 | 위치 | 검증 도구 | 목적 |
 | --- | --- | --- | --- |
-| 도메인 단위 테스트 | `crates/domain/src/*.rs` | `cargo nextest run` | 도메인 모델, 체크리스트 파싱/토글, 다중 모니터 좌표 클램핑 |
-| 저장소 테스트 | `crates/storage/src/{sqlite,migrations,paths,export}.rs` | `cargo nextest run` | 인메모리/임시 파일 SQLite 마이그레이션, WAL, FTS5 trigram 한글 부분 검색, 경로 해석, `.md` 내보내기 |
+| 도메인 단위 테스트 | `crates/domain/src/*.rs` | `cargo nextest run` | 메모 상태 전이 조건, 체크리스트 파싱/토글, 다중 모니터 좌표 클램핑 |
+| 저장소 테스트 | `crates/storage/src/{sqlite,migrations,paths,export}.rs` | `cargo nextest run` | 인메모리/임시 파일 SQLite 마이그레이션, WAL, 상태별 쓰기 조건, 한글·Unicode·NUL 검색, 경로 해석, `.md` 내보내기 |
 | 플랫폼 계약 테스트 | `crates/platform/src/*.rs` | `cargo nextest run` | 단일 인스턴스, 브리지 이벤트, 아이콘, 단축키 파싱, 자동 실행 명령 조합, 모니터 폴백 |
-| 앱 상태 테스트 | `crates/app/src/app_state.rs` | `cargo nextest run` | 다중 모니터 창 복원, 저장·복구 흐름 |
+| 앱 상태 테스트 | `crates/app/src/app_state.rs`, `app_state/*.rs` | `cargo nextest run` | 다중 모니터 창 복원, 저장·복구 흐름 |
 | 빌드·스모크 | 로컬 macOS `mise run dev` + CI `windows-latest`, `macos-latest` | `mise run check` | GPUI 컴파일, 린트, 라이선스, 양쪽 OS 타깃 회귀 검증 |
 
 ## 8. 일상 개발 명령
