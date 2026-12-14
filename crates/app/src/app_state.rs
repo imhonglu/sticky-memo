@@ -5,7 +5,8 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Context, Window, WindowOptions, point, px, size,
+    AnyWindowHandle, AppContext as _, Bounds, Context, Window, WindowOptions, component::TitleBar,
+    point, px, size,
 };
 use sticky_memo_domain::{
     MIN_STICKY_HEIGHT, MIN_STICKY_WIDTH, Note, NoteFilter, NoteId, NotePatch, StickyColor,
@@ -19,7 +20,7 @@ use sticky_memo_storage::{NoteRepository, SqliteNoteRepository, StorageError, St
 
 use crate::{hub_view::NoteHubView, sticky_view::StickyNoteView};
 
-const WELCOME: &str = "# Sticky Memo 시작하기\n\n- [ ] 새 스티키 메모 만들기 (Ctrl+Alt+N)\n- [ ] 미리보기에서 체크박스 클릭해 보기\n- [x] SQLite 자동저장 활성화됨";
+const WELCOME: &str = "# Sticky Memo\n\n- [ ] 새 스티키 메모 열기 (⌘N / Ctrl+N)\n- [ ] 미리보기에서 체크박스 클릭 (⌘E)\n- [x] SQLite 자동저장 켜짐";
 
 fn seed_welcome(repo: &impl NoteRepository) -> Result<Option<Note>, StorageError> {
     let all = NoteFilter {
@@ -236,7 +237,7 @@ impl AppStore {
                 size(px(bounds.width), px(bounds.height)),
             ))),
             window_min_size: Some(size(px(MIN_STICKY_WIDTH), px(MIN_STICKY_HEIGHT))),
-            ..Default::default()
+            ..TitleBar::window_options()
         };
         let store = cx.entity();
         let task = gpui_kit::open_window(options, cx, move |window, cx| {
@@ -295,11 +296,11 @@ impl AppStore {
         let options = WindowOptions {
             window_bounds: Some(gpui_kit::WindowBounds::centered(
                 None,
-                size(px(580.), px(680.)),
+                size(px(380.), px(580.)),
                 cx,
             )),
-            window_min_size: Some(size(px(420.), px(360.))),
-            ..Default::default()
+            window_min_size: Some(size(px(320.), px(400.))),
+            ..TitleBar::window_options()
         };
         let store = cx.entity();
         let task = gpui_kit::open_window(options, cx, move |window, cx| {

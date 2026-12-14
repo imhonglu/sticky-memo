@@ -1,22 +1,31 @@
 use gpui_kit::component::{
-    Sizable as _,
+    Icon, Selectable as _, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
     input::{InputEvent, Textarea, TextareaState},
-    text::{TaskToggleEvent, TextView},
+    popover::Popover,
+    text::TaskToggleEvent,
 };
 use gpui_kit::{
-    Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px, relative,
+    Anchor, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Window,
+    assets::IconName, base::TextView, div, prelude::*, px, relative,
 };
 use sticky_memo_domain::{NoteId, StickyColor, WindowBounds, apply_task_toggle};
 
-use crate::{app_state::AppStore, theme::sticky_theme};
+use crate::{
+    NewStickyNote, ToggleAlwaysOnTop, TogglePreview,
+    app_state::AppStore,
+    theme::{
+        StickyThemeColors, sticky_danger_button, sticky_icon_button, sticky_markdown_style,
+        sticky_theme,
+    },
+};
 
 pub struct StickyNoteView {
     store: Entity<AppStore>,
     note_id: NoteId,
     editor: Entity<TextareaState>,
     preview_mode: bool,
-    show_color_picker: bool,
+    focus: FocusHandle,
     last_synced_body: String,
     save_failed: bool,
     _subscriptions: Vec<Subscription>,
@@ -89,7 +98,7 @@ impl StickyNoteView {
             note_id,
             editor,
             preview_mode: false,
-            show_color_picker: false,
+            focus: cx.focus_handle(),
             last_synced_body: body,
             save_failed: false,
             _subscriptions: vec![edits, changes, moved],
@@ -145,96 +154,144 @@ impl StickyNoteView {
         }
     }
 
+    fn new_note(&self, cx: &mut Context<'_, Self>) {
+        self.store.update(cx, |store, cx| {
+            if let Some(note) = store.note(self.note_id) {
+                store.create_and_open_note(note.color, cx);
+            }
+        });
+    }
+
+    fn toggle_pin(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.store.update(cx, |store, cx| {
+            store.toggle_always_on_top(self.note_id, window, cx);
+        });
+    }
+
+    fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if !self.preview_mode && !self.flush_editor(cx) {
+            return;
+        }
+        self.preview_mode = !self.preview_mode;
+        if self.preview_mode {
+            self.focus.focus(window, cx);
+        } else {
+            self.editor
+                .update(cx, |editor, cx| editor.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn picker(&self, selected: StickyColor, trigger: Button) -> Popover {
+        let store = self.store.clone();
+        let id = self.note_id;
+        Popover::new("color-popover")
+            .anchor(Anchor::TopRight)
+            .trigger(trigger)
+            .content(move |_, _, cx| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(StickyColor::ALL.map(|color| {
+                        let store = store.clone();
+                        let palette = sticky_theme(color);
+                        div()
+                            .id(color.as_str())
+                            .size(px(20.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .bg(palette.swatch)
+                            .text_color(palette.text)
+                            .hover(|s| s.opacity(0.8))
+                            .when(color == selected, |dot| {
+                                dot.child(Icon::new(IconName::Check).xsmall())
+                            })
+                            .on_click(cx.listener(move |state, _, window, cx| {
+                                store.update(cx, |store, cx| store.update_color(id, color, cx));
+                                state.dismiss(window, cx);
+                            }))
+                    }))
+            })
+    }
+
     fn header(
         &self,
+        theme: &StickyThemeColors,
         color: StickyColor,
         pinned: bool,
         cx: &Context<'_, Self>,
-    ) -> impl IntoElement + use<> {
-        let button =
-            |id: &'static str, label: &'static str| Button::new(id).xsmall().compact().label(label);
-        let theme = sticky_theme(color);
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .flex_wrap()
-            .gap_1()
-            .p_2()
+    ) -> TitleBar {
+        let button = |id: &'static str, active| {
+            Button::new(id)
+                .xsmall()
+                .custom(sticky_icon_button(theme, active, cx))
+        };
+        let trigger = button("color", false).compact().tooltip("메모 색상").child(
+            div()
+                .size(px(12.))
+                .rounded_full()
+                .bg(theme.swatch)
+                .border_1()
+                .border_color(theme.accent_tint),
+        );
+        let pin = button("pin", pinned)
+            .selected(pinned)
+            .toggled(pinned)
+            .icon(if pinned {
+                IconName::Pin
+            } else {
+                IconName::PinOff
+            })
+            .tooltip("항상 위 (⌘P)")
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_pin(window, cx)));
+        let preview = button("preview", self.preview_mode)
+            .selected(self.preview_mode)
+            .toggled(self.preview_mode)
+            .icon(if self.preview_mode {
+                IconName::Pencil
+            } else {
+                IconName::Eye
+            })
+            .tooltip(if self.preview_mode {
+                "편집 모드 (⌘E)"
+            } else {
+                "마크다운 미리보기 (⌘E)"
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_preview(window, cx)));
+        let delete = Button::new("delete")
+            .xsmall()
+            .custom(sticky_danger_button(theme, cx))
+            .icon(IconName::Trash)
+            .tooltip("메모 삭제")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.store
+                    .update(cx, |store, cx| store.soft_delete_note(this.note_id, cx));
+            }));
+        TitleBar::new()
             .bg(theme.header)
-            .border_b_1()
             .border_color(theme.border)
             .child(
-                button("new", "+").on_click(cx.listener(move |this, _, _, cx| {
-                    this.store
-                        .update(cx, |store, cx| store.create_and_open_note(color, cx));
-                })),
+                button("new", false)
+                    .icon(IconName::Plus)
+                    .tooltip("새 메모 (⌘N)")
+                    .on_click(cx.listener(|this, _, _, cx| this.new_note(cx))),
             )
+            .child(div().flex_1())
             .child(
-                button("color", "색상").on_click(cx.listener(|this, _, _, cx| {
-                    this.show_color_picker = !this.show_color_picker;
-                    cx.notify();
-                })),
-            )
-            .child(
-                button(
-                    "preview",
-                    if self.preview_mode {
-                        "편집"
-                    } else {
-                        "미리보기"
-                    },
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if !this.preview_mode && !this.flush_editor(cx) {
-                        return;
-                    }
-                    this.preview_mode = !this.preview_mode;
-                    if !this.preview_mode {
-                        this.editor
-                            .update(cx, |editor, cx| editor.focus(window, cx));
-                    }
-                    cx.notify();
-                })),
-            )
-            .child(
-                button("pin", "항상 위")
-                    .when(pinned, Button::primary)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.store.update(cx, |store, cx| {
-                            store.toggle_always_on_top(this.note_id, window, cx);
-                        });
-                    })),
-            )
-            .child(
-                button("delete", "삭제").on_click(cx.listener(|this, _, _, cx| {
-                    this.store
-                        .update(cx, |store, cx| store.soft_delete_note(this.note_id, cx));
-                })),
-            )
-    }
-
-    fn picker(selected: StickyColor, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        div()
-            .flex()
-            .justify_around()
-            .py_1()
-            .children(StickyColor::ALL.map(|color| {
                 div()
-                    .id(color.as_str())
-                    .size(px(24.))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .bg(sticky_theme(color).swatch)
-                    .when(color == selected, |dot| {
-                        dot.border_2().border_color(sticky_theme(selected).text)
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.show_color_picker = false;
-                        this.store
-                            .update(cx, |store, cx| store.update_color(this.note_id, color, cx));
-                    }))
-            }))
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .pr_1p5()
+                    .child(self.picker(color, trigger))
+                    .child(pin)
+                    .child(preview)
+                    .child(delete),
+            )
     }
 }
 
@@ -246,12 +303,19 @@ impl Render for StickyNoteView {
         };
         let theme = sticky_theme(note.color);
         let stats = note.checklist_stats();
-        let body = div().flex_1().min_h_0().p_2().text_color(theme.text);
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .bg(theme.background)
+            .px_4()
+            .py_3()
+            .text_color(theme.text);
         let body = if self.preview_mode {
             body.id("preview-scroll")
                 .overflow_y_scroll()
                 .child(
                     TextView::markdown("markdown", note.body.clone())
+                        .style(sticky_markdown_style(&theme))
                         .on_task_toggle(cx.listener(Self::toggle_task)),
                 )
                 .into_any_element()
@@ -265,36 +329,42 @@ impl Render for StickyNoteView {
             )
             .into_any_element()
         };
-        let footer = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px_3()
-            .py_2()
-            .text_xs()
-            .text_color(theme.muted_text)
-            .child(format!("체크리스트 {}/{}", stats.completed, stats.total))
-            .child(format!("{}자", note.body.chars().count()))
-            .when(note.always_on_top, |row| row.child("항상 위"));
         div()
             .size_full()
             .flex()
             .flex_col()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &NewStickyNote, _, cx| this.new_note(cx)))
+            .on_action(
+                cx.listener(|this, _: &TogglePreview, window, cx| this.toggle_preview(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleAlwaysOnTop, window, cx| this.toggle_pin(window, cx)),
+            )
             .bg(theme.background)
             .text_color(theme.text)
-            .child(self.header(note.color, note.always_on_top, cx))
-            .when(self.show_color_picker, |root| {
-                root.child(Self::picker(note.color, cx))
-            })
+            .child(self.header(&theme, note.color, note.always_on_top, cx))
             .child(body)
-            .when(self.save_failed, |root| {
+            .when(stats.total > 0 || self.save_failed, |root| {
                 root.child(
                     div()
-                        .px_3()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .px_4()
+                        .py_1p5()
                         .text_xs()
-                        .child("저장 실패 · 편집하거나 창을 닫으면 다시 시도합니다"),
+                        .text_color(theme.muted_text)
+                        .when(stats.total > 0, |bar| {
+                            bar.child(Icon::new(IconName::ListChecks).xsmall())
+                                .child(format!("{}/{} 완료", stats.completed, stats.total))
+                        })
+                        .when(self.save_failed, |bar| {
+                            bar.child(div().flex_1()).child("저장 실패 · 다시 시도")
+                        }),
                 )
             })
-            .child(footer)
     }
 }

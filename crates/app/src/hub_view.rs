@@ -1,18 +1,32 @@
+use std::time::Duration;
+
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _,
+    ActiveTheme as _, Icon, Selectable as _, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
     input::{Input, InputEvent, InputState},
+    tooltip::Tooltip,
 };
-use gpui_kit::{Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px};
+use gpui_kit::{
+    Context, Entity, FocusHandle, FontWeight, IntoElement, Render, SharedString, Subscription,
+    Window, assets::IconName, div, prelude::*, px,
+};
 use sticky_memo_domain::{Note, StickyColor};
 use sticky_memo_storage::StorageMode;
 
-use crate::{app_state::AppStore, theme::sticky_theme};
+use time::OffsetDateTime;
+
+use crate::{
+    FocusSearch, NewStickyNote,
+    app_state::AppStore,
+    theme::{format_relative_time, sticky_theme},
+};
 
 pub struct NoteHubView {
     store: Entity<AppStore>,
+    focus: FocusHandle,
     search_input: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
+    _clock: gpui_kit::Task<()>,
 }
 
 impl NoteHubView {
@@ -21,7 +35,7 @@ impl NoteHubView {
         let query = store.read(cx).filter().search.clone();
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("메모 검색 (한글 부분검색 지원)...")
+                .placeholder("메모 검색...")
                 .default_value(query)
         });
         let search = cx.subscribe(&search_input, |this, input, event: &InputEvent, cx| {
@@ -37,117 +51,270 @@ impl NoteHubView {
             closing.update(cx, AppStore::on_hub_window_closed);
             true
         });
+        let clock = cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(60))
+                    .await;
+                if view.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
         Self {
+            focus,
             store,
             search_input,
             _subscriptions: vec![search, changes],
+            _clock: clock,
         }
     }
 
-    fn filters(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        let selected = self.store.read(cx).filter().color;
-        div().flex().flex_wrap().gap_1().children(
-            std::iter::once(None)
-                .chain(StickyColor::ALL.map(Some))
-                .enumerate()
-                .map(|(index, color)| {
-                    Button::new(("filter", index))
-                        .small()
-                        .compact()
-                        .when(selected == color, Button::primary)
-                        .when_some(color, |button, c| {
-                            button.child(
-                                div()
-                                    .size(px(10.))
-                                    .rounded_full()
-                                    .bg(sticky_theme(c).swatch),
-                            )
-                        })
-                        .label(color.map_or("전체", StickyColor::label))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.store
-                                .update(cx, |store, cx| store.set_color_filter(color, cx));
-                        }))
-                }),
-        )
+    fn new_note(&self, cx: &mut Context<'_, Self>) {
+        self.store.update(cx, |store, cx| {
+            store.create_and_open_note(store.filter().color.unwrap_or_default(), cx);
+        });
     }
 
-    fn card(note: &Note, opened: bool, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        let theme = sticky_theme(note.color);
-        let id = note.id;
-        let stats = note.checklist_stats();
-        let preview = note.preview();
-        let badges = div()
-            .flex()
-            .gap_1()
-            .text_xs()
-            .text_color(theme.muted_text)
-            .when(stats.total > 0, |row| {
-                row.child(
-                    div()
-                        .rounded_md()
-                        .bg(theme.header)
-                        .px_2()
-                        .child(format!("{}/{}", stats.completed, stats.total)),
-                )
-            })
-            .when(opened, |row| row.child("열림"))
-            .when(note.always_on_top, |row| row.child("고정"));
+    fn new_button(id: &'static str, cx: &Context<'_, Self>) -> Button {
+        Button::new(id)
+            .xsmall()
+            .primary()
+            .icon(IconName::Plus)
+            .tooltip("새 메모 (⌘N / Ctrl+N)")
+            .on_click(cx.listener(|this, _, _, cx| this.new_note(cx)))
+    }
+
+    fn header(&self, cx: &Context<'_, Self>) -> TitleBar {
+        let store = self.store.read(cx);
+        let enabled = store.auto_start_enabled();
+        TitleBar::new()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .pl_2()
+                    .gap_2()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child("Sticky Memo"),
+                    )
+                    .when(
+                        matches!(store.storage_mode(), StorageMode::Portable),
+                        |row| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .rounded_full()
+                                    .bg(cx.theme().secondary)
+                                    .text_xs()
+                                    .px_2()
+                                    .child("포터블"),
+                            )
+                        },
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .pr_2()
+                    .child(
+                        Button::new("startup")
+                            .xsmall()
+                            .ghost()
+                            .selected(enabled)
+                            .toggled(enabled)
+                            .icon(IconName::Power)
+                            .tooltip(if enabled {
+                                "로그인 시 자동 실행: 켜짐"
+                            } else {
+                                "로그인 시 자동 실행: 꺼짐"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.store.update(cx, AppStore::toggle_auto_start);
+                            })),
+                    )
+                    .child(Self::new_button("new", cx)),
+            )
+    }
+
+    fn filters(&self, filtered: bool, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let store = self.store.read(cx);
+        let selected = store.filter().color;
+        let ring = cx.theme().foreground;
+        let count = if filtered {
+            format!("{} / {}", store.notes().len(), store.total())
+        } else {
+            format!("{}개", store.total())
+        };
         div()
             .flex()
             .items_center()
-            .gap_2()
-            .pr_2()
-            .rounded_lg()
-            .bg(theme.background)
-            .border_l_4()
-            .border_color(theme.swatch)
-            .text_color(theme.text)
+            .gap_1()
             .child(
-                div()
-                    .id(gpui_kit::SharedString::from(id.to_string()))
-                    .flex_1()
-                    .min_w_0()
-                    .p_3()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(theme.header))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                Button::new("all")
+                    .xsmall()
+                    .ghost()
+                    .selected(selected.is_none())
+                    .toggled(selected.is_none())
+                    .label("전체")
+                    .on_click(cx.listener(|this, _, _, cx| {
                         this.store
-                            .update(cx, |store, cx| store.open_note_window(id, cx));
-                    }))
+                            .update(cx, |store, cx| store.set_color_filter(None, cx));
+                    })),
+            )
+            .children(StickyColor::ALL.map(|color| {
+                let checked = selected == Some(color);
+                div()
+                    .id(color.as_str())
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if checked {
+                        ring
+                    } else {
+                        cx.theme().transparent
+                    })
+                    .hover(move |s| s.border_color(ring.opacity(0.6)))
+                    .p(px(2.))
+                    .cursor_pointer()
+                    .tooltip(move |window, cx| Tooltip::new(color.label()).build(window, cx))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .truncate()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .child(note.title()),
-                            )
-                            .child(badges),
+                            .size(px(14.))
+                            .rounded_full()
+                            .bg(sticky_theme(color).swatch),
                     )
-                    .when(!preview.is_empty(), |card| {
-                        card.child(
-                            div()
-                                .mt_1()
-                                .truncate()
-                                .text_sm()
-                                .text_color(theme.muted_text)
-                                .child(preview),
-                        )
-                    }),
-            )
-            .child(
-                Button::new(gpui_kit::SharedString::from(format!("delete-{id}")))
-                    .xsmall()
-                    .label("삭제")
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.store
-                            .update(cx, |store, cx| store.soft_delete_note(id, cx));
-                    })),
+                        this.store.update(cx, |store, cx| {
+                            store.set_color_filter((!checked).then_some(color), cx);
+                        });
+                    }))
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_right()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(count),
+            )
+    }
+
+    fn card(
+        note: &Note,
+        opened: bool,
+        now: OffsetDateTime,
+        cx: &Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
+        let sticky = sticky_theme(note.color);
+        let id = note.id;
+        let stats = note.checklist_stats();
+        let preview = note.preview();
+        let muted = cx.theme().muted_foreground;
+        let hover = cx.theme().secondary.opacity(0.5);
+        let title = div()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .when(opened, |row| {
+                row.child(
+                    div()
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(sticky.swatch)
+                        .flex_shrink_0(),
+                )
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(note.title()),
+            )
+            .when(note.always_on_top, |row| {
+                row.child(Icon::new(IconName::Pin).xsmall().text_color(muted))
+            })
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(format_relative_time(note.updated_at, now)),
+            );
+        let content = div()
+            .id(SharedString::from(id.to_string()))
+            .flex_1()
+            .min_w_0()
+            .px_3()
+            .py_2()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.store
+                    .update(cx, |store, cx| store.open_note_window(id, cx));
+            }))
+            .child(title)
+            .when(!preview.is_empty(), |card| {
+                card.child(
+                    div()
+                        .mt_1()
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(preview),
+                )
+            })
+            .when(stats.total > 0, |card| {
+                card.child(
+                    div()
+                        .mt_1()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(Icon::new(IconName::ListChecks).xsmall())
+                        .child(format!("{}/{}", stats.completed, stats.total)),
+                )
+            });
+        let delete = Button::new(SharedString::from(format!("delete-{id}")))
+            .xsmall()
+            .ghost()
+            .icon(IconName::Trash)
+            .text_color(muted)
+            .tooltip("메모 삭제")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.store
+                    .update(cx, |store, cx| store.soft_delete_note(id, cx));
+            }));
+        div()
+            .mb_2()
+            .rounded_lg()
+            .overflow_hidden()
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .child(div().h(px(3.)).w_full().bg(sticky.swatch))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .hover(move |s| s.bg(hover))
+                    .child(content)
+                    .child(div().pt_1p5().pr_1p5().child(delete)),
             )
     }
 }
@@ -155,54 +322,8 @@ impl NoteHubView {
 impl Render for NoteHubView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let store = self.store.read(cx);
-        let mode = match store.storage_mode() {
-            StorageMode::Standard => "표준",
-            StorageMode::Portable => "포터블",
-        };
-        let header = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(gpui_kit::FontWeight::BOLD)
-                    .child("Sticky Memo"),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .rounded_full()
-                    .px_2()
-                    .py_1()
-                    .bg(cx.theme().secondary)
-                    .child(mode),
-            )
-            .child(div().flex_1())
-            .child(
-                Button::new("startup")
-                    .small()
-                    .label(if store.auto_start_enabled() {
-                        "자동 실행 켜짐"
-                    } else {
-                        "자동 실행 꺼짐"
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.store.update(cx, AppStore::toggle_auto_start);
-                    })),
-            )
-            .child(
-                Button::new("new")
-                    .small()
-                    .primary()
-                    .label("+ 새 메모")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.store.update(cx, |store, cx| {
-                            store
-                                .create_and_open_note(store.filter().color.unwrap_or_default(), cx);
-                        });
-                    })),
-            );
+        let filtered = store.filter().color.is_some() || !store.filter().search.is_empty();
+        let now = OffsetDateTime::now_utc();
         let list = div()
             .id("notes")
             .flex_1()
@@ -211,41 +332,80 @@ impl Render for NoteHubView {
             .when(store.notes().is_empty(), |list| {
                 list.child(
                     div()
-                        .p_4()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child("표시할 메모가 없습니다"),
+                        .child(if filtered {
+                            "조건에 맞는 메모가 없습니다"
+                        } else {
+                            "아직 메모가 없습니다"
+                        })
+                        .when(!filtered, |empty| {
+                            empty.child(
+                                Self::new_button("first-note", cx)
+                                    .small()
+                                    .label("새 메모 만들기"),
+                            )
+                        }),
                 )
             })
-            .children(store.notes().iter().map(|note| {
-                div()
-                    .mb_2()
-                    .child(Self::card(note, store.is_window_open(note.id), cx))
-            }));
-        let footer = div()
-            .text_xs()
-            .text_color(cx.theme().muted_foreground)
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .child(format!("총 {}개", store.total()))
-                    .child("Ctrl+Alt+N 새 메모 · Ctrl+Alt+M 목록"),
-            )
-            .when_some(store.last_error(), |bar, error| {
-                bar.child(div().text_color(cx.theme().danger).child(error.to_owned()))
-            });
+            .children(
+                store
+                    .notes()
+                    .iter()
+                    .map(|note| Self::card(note, store.is_window_open(note.id), now, cx)),
+            );
         div()
             .size_full()
             .flex()
             .flex_col()
-            .p_4()
-            .gap_3()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &NewStickyNote, _, cx| this.new_note(cx)))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.search_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(header)
-            .child(Input::new(&self.search_input))
-            .child(self.filters(cx))
-            .child(list)
-            .child(footer)
+            .child(self.header(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .px_3()
+                    .pt_3()
+                    .pb_2()
+                    .gap_2p5()
+                    .child(
+                        Input::new(&self.search_input)
+                            .small()
+                            .prefix(
+                                Icon::new(IconName::Search)
+                                    .xsmall()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .cleanable(true),
+                    )
+                    .child(self.filters(filtered, cx))
+                    .child(list),
+            )
+            .when_some(store.last_error(), |root, error| {
+                root.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_xs()
+                        .bg(cx.theme().danger.opacity(0.08))
+                        .text_color(cx.theme().danger)
+                        .child(error.to_owned()),
+                )
+            })
     }
 }
