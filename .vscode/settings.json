@@ -7,6 +7,5 @@
     "editor.defaultFormatter": "tamasfe.even-better-toml"
   },
   "rust-analyzer.check.command": "clippy",
-  "rust-analyzer.check.extraArgs": ["--all-targets"],
-  "rust-analyzer.cargo.features": "all"
+  "rust-analyzer.check.extraArgs": ["--", "-D", "warnings"]
 }

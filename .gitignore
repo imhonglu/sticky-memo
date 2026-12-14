@@ -1,7 +1,10 @@
-# Cargo 빌드 산출물
+# Cargo 빌드 산출물을 제외합니다.
 /target/
 
-# Windows 포터블/로컬 실행 시 생성되는 개발용 DB·로그
+# 릴리스 패키징 산출물을 제외합니다.
+/dist/
+
+# Windows 포터블·로컬 실행 시 생성되는 개발용 DB와 로그를 제외합니다.
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
@@ -9,14 +12,14 @@
 *.log
 .portable
 
-# OS·편집기 메타데이터
+# OS와 편집기 메타데이터를 제외합니다.
 .DS_Store
 Thumbs.db
 *.swp
 *.swo
 .idea/
 
-# 로컬 환경 오버라이드
+# 로컬 환경 오버라이드 파일을 제외합니다.
 .env
 .env.local
 mise.local.toml

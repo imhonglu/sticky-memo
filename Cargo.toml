@@ -5,6 +5,8 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+# 모든 크레이트의 최소 지원 버전을 로컬과 CI에서 사용하는 mise 툴체인의 부 버전에 맞춰 관리합니다.
+# https://doc.rust-lang.org/cargo/reference/rust-version.html
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 publish = false
@@ -19,29 +21,34 @@ crossbeam-channel = "0.5.17"
 directories = "6.0.0"
 global-hotkey = "0.11.0"
 # Linux X11·WASM 기본 피처를 제외하고 데스크톱 UI에 필요한 gpui-pre·component·assets만 활성화합니다.
-# 참고: https://crates.io/crates/gpui-kit
+# Xcode 없는 macOS 빌드에는 gpui-pre가 활성화하는 runtime_shaders를 사용합니다.
+# https://docs.rs/crate/gpui-kit/0.13.0/source/Cargo.toml
 gpui-kit = { version = "0.13.0", default-features = false, features = [
   "gpui-pre",
   "component",
   "assets",
 ] }
-# Command Line Tools만 설치된 macOS(Xcode 미설치)에서도 xcrun metal 없이 개발 빌드할 수 있게 런타임 셰이더를 활성화합니다.
-# gpui-kit 0.13.0이 내부적으로 gpui-pre-platform =0.3.16에 정확히 고정되어 있어 동일 패치 버전을 맞춥니다.
-# 참고: https://crates.io/crates/gpui-pre-platform
-gpui-pre-platform = { version = "=0.3.16", features = ["runtime_shaders"] }
 raw-window-handle = "0.6.2"
 # Windows 배포 시 외부 sqlite3.dll 없이 FTS5 포함 최신 SQLite를 정적 내장하기 위해 bundled를 사용합니다.
 # 참고: https://docs.rs/rusqlite/latest/rusqlite/
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+# 도메인 모델의 직렬화·역직렬화 구현을 필드 정의에서 자동 생성합니다.
+# https://serde.rs/derive.html
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
+# 메모 시각의 Serde 변환과 저장소의 RFC 3339 읽기·쓰기를 지원합니다.
+# https://docs.rs/time/latest/time/#feature-flags
 time = { version = "0.3.55", features = ["formatting", "parsing", "serde"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # Linux 전용 libappindicator/GTK3 기본 피처를 제외하고 Windows·macOS 네이티브 트레이만 사용합니다.
 # 참고: https://crates.io/crates/tray-icon
 tray-icon = { version = "0.28.0", default-features = false }
+# 생성 시각순으로 정렬할 수 있는 UUID v7을 메모 ID로 생성하고 Serde로 직렬화합니다.
+# https://docs.rs/uuid/latest/uuid/#crate-features
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
+# 바인딩 생성 범위를 줄이기 위해 창 관리·레지스트리·단일 인스턴스 처리에 필요한 Win32 모듈만 선택합니다.
+# https://microsoft.github.io/windows-rs/book/rust-getting-started.html
 windows = { version = "0.101.0", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
@@ -53,12 +60,17 @@ windows = { version = "0.101.0", features = [
 winresource = "0.1.34"
 
 [workspace.lints.rust]
+# unsafe 사용을 명시적으로 검토한 FFI 경계로 제한하고 공개 타입의 Debug 누락을 경고합니다.
+# 개별 규칙을 우선 적용하도록 린트 그룹의 우선순위를 낮게 설정합니다.
+# https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
 
 [workspace.lints.clippy]
+# 프로덕션 코드에서 패닉 유발 호출과 디버그 출력을 차단하고 unsafe 블록에 안전 근거를 요구합니다.
+# https://rust-lang.github.io/rust-clippy/master/index.html
 pedantic = { level = "warn", priority = -1 }
 undocumented_unsafe_blocks = "deny"
 unwrap_used = "deny"
@@ -67,6 +79,5 @@ panic = "deny"
 dbg_macro = "deny"
 todo = "warn"
 # UI 스타일 빌더와 도메인 매핑에서 빈번히 발생하는 과도한 페단틱 경고만 선별 완화합니다.
-# 참고: https://rust-lang.github.io/rust-clippy/master/index.html
 module_name_repetitions = "allow"
 must_use_candidate = "allow"
