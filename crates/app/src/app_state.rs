@@ -20,16 +20,11 @@ use self::{
     pin::apply_pin,
     windows::{OpenMode, WindowRegistry, WindowTarget},
 };
-use crate::{hub_view::NoteHubView, sticky_view::StickyNoteView};
-
-/// 현재 운영체제의 기본 보조 키로 단축키를 표시합니다.
-pub(crate) fn shortcut_label(key: char) -> String {
-    #[cfg(target_os = "macos")]
-    let modifier = "⌘";
-    #[cfg(not(target_os = "macos"))]
-    let modifier = "Ctrl+";
-    format!("{modifier}{key}")
-}
+use crate::{
+    hub_view::NoteHubView,
+    relative_time,
+    sticky_view::{PendingEdit, StickyNoteView},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StoreErrorKind {
@@ -114,15 +109,7 @@ impl AppStore {
 
     /// 상대 날짜 표시에 사용할 현지 시각을 반환합니다.
     pub(crate) fn now_local(&self) -> OffsetDateTime {
-        #[cfg(target_os = "windows")]
-        {
-            OffsetDateTime::now_local()
-                .unwrap_or_else(|_| OffsetDateTime::now_utc().to_offset(self.local_offset))
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            OffsetDateTime::now_utc().to_offset(self.local_offset)
-        }
+        relative_time::local_now(self.local_offset)
     }
 
     /// 현재 허브 필터에 맞는 메모 목록을 반환합니다.
@@ -364,8 +351,8 @@ impl AppStore {
                 store
                     .windows
                     .register_sticky(id, window.window_handle(), view.downgrade());
-                if changed {
-                    store.save(
+                if changed
+                    && !store.save(
                         id,
                         &NotePatch {
                             is_open: Some(true),
@@ -373,7 +360,9 @@ impl AppStore {
                             ..Default::default()
                         },
                         cx,
-                    );
+                    )
+                {
+                    view.update(cx, |view, cx| view.open_save_failed(bounds, cx));
                 }
                 if pinned && let Err(message) = store.set_always_on_top(id, true, window, cx) {
                     view.update(cx, |view, cx| view.pin_failed(true, message, cx));
@@ -441,13 +430,14 @@ impl AppStore {
     }
 
     /// 편집기의 변경 사항을 한 번에 저장하고 열림 상태를 유지합니다.
-    pub(crate) fn save_editor(
-        &mut self,
-        id: NoteId,
-        body: Option<String>,
-        bounds: Option<WindowBounds>,
-    ) -> bool {
-        let result = self.catalog.save_editor(id, body, bounds);
+    pub(crate) fn save_editor(&mut self, id: NoteId, pending: &mut PendingEdit) -> bool {
+        // 창 제거 직전의 이동 이벤트가 닫힘 또는 삭제 상태를 되돌리지 않도록 합니다.
+        if !self.is_window_open(id) {
+            return true;
+        }
+        let result = self
+            .catalog
+            .save_editor(id, pending.body.take(), pending.bounds);
         if matches!(result, Ok(false)) {
             return true;
         }
@@ -459,7 +449,13 @@ impl AppStore {
         let Some(view) = self.windows.editor(id) else {
             return true;
         };
-        view.update(cx, |view, cx| view.flush_editor(self, cx))
+        let Some(mut pending) = view.update(cx, |view, cx| view.prepare_flush(cx)) else {
+            return true;
+        };
+        let saved = self.save_editor(id, &mut pending);
+        cx.notify(view.read(cx).store_id());
+        view.update(cx, |view, cx| view.complete_save(&pending, saved, cx));
+        saved
     }
 
     /// 한 창에서 실패해도 나머지 창의 저장을 계속합니다.
