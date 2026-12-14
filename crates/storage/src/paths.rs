@@ -7,19 +7,27 @@ use directories::ProjectDirs;
 
 use crate::StorageError;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 앱 데이터의 저장 위치를 결정하는 방식을 나타냅니다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum StorageMode {
+    #[default]
     Standard,
     Portable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 저장 모드와 데이터 디렉터리, 데이터베이스 파일 경로를 제공합니다.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AppDataPaths {
     pub mode: StorageMode,
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
 }
 
+/// 포터블 설정, 환경 변수, 운영체제 기본 경로 순으로 저장 위치를 결정합니다.
+///
+/// # Errors
+///
+/// 사용할 데이터 디렉터리를 결정할 수 없으면 [`StorageError`]를 반환합니다.
 pub fn resolve_data_paths(portable_flag: bool) -> Result<AppDataPaths, StorageError> {
     let exe = env::current_exe().ok();
     let env_dir = env::var_os("STICKY_MEMO_DATA_DIR").map(PathBuf::from);
@@ -32,7 +40,7 @@ pub fn resolve_data_paths(portable_flag: bool) -> Result<AppDataPaths, StorageEr
     )
 }
 
-pub fn resolve_data_paths_with(
+pub(crate) fn resolve_data_paths_with(
     portable_flag: bool,
     exe_dir: Option<&Path>,
     env_dir: Option<&Path>,
@@ -68,9 +76,10 @@ mod tests {
 
     #[test]
     fn portable_overrides_environment_and_standard() {
-        let exe = crate::temp_dir();
+        let dir = crate::TestTempDir::new();
+        let exe = dir.path();
         let resolve = |flag, env| {
-            resolve_data_paths_with(flag, Some(&exe), env, Some(Path::new("standard"))).unwrap()
+            resolve_data_paths_with(flag, Some(exe), env, Some(Path::new("standard"))).unwrap()
         };
         let custom = Some(Path::new("custom"));
         assert_eq!(
@@ -85,7 +94,6 @@ mod tests {
         assert_eq!(portable.db_path, exe.join("data/sticky-memo.sqlite"));
         std::fs::write(exe.join(".portable"), "").unwrap();
         assert_eq!(resolve(false, custom), portable);
-        std::fs::remove_dir_all(exe).unwrap();
     }
 
     #[test]

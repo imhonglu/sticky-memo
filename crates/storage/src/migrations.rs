@@ -2,7 +2,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::StorageError;
 
-pub fn run_migrations(conn: &mut Connection) -> Result<(), StorageError> {
+pub(crate) fn run_migrations(conn: &mut Connection) -> Result<(), StorageError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version == 0 {
@@ -12,7 +12,7 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), StorageError> {
     Ok(())
 }
 
-// 외부 콘텐츠 색인은 변경 전 본문으로 기존 항목을 삭제한다.
+// 외부 콘텐츠 색인은 변경 전 본문으로 기존 항목을 삭제합니다.
 // https://sqlite.org/fts5.html#external_content_tables
 const V1: &str = "
 CREATE TABLE notes (

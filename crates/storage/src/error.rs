@@ -1,5 +1,6 @@
 use sticky_memo_domain::{DomainError, NoteId};
 
+/// 메모 저장소, 경로 결정 및 내보내기 작업의 오류를 나타냅니다.
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
     #[error("SQLite 오류: {0}")]

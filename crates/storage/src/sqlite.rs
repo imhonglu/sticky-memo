@@ -1,16 +1,30 @@
-use std::{fs, path::Path};
+use std::{fmt, fs, path::Path};
 
 use rusqlite::{Connection, Row, params};
-use sticky_memo_domain::{Note, NoteFilter, NoteId, NotePatch, StickyColor, WindowBounds};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
+
+use sticky_memo_domain::{Note, NoteFilter, NoteId, NotePatch, StickyColor, WindowBounds};
 
 use crate::{NoteRepository, StorageError, migrations::run_migrations};
 
+/// `SQLite`에 메모를 저장하고 본문 검색을 지원합니다.
 pub struct SqliteNoteRepository {
     conn: Connection,
 }
 
+impl fmt::Debug for SqliteNoteRepository {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SqliteNoteRepository")
+            .finish_non_exhaustive()
+    }
+}
+
 impl SqliteNoteRepository {
+    /// 지정한 경로의 SQLite 데이터베이스를 열거나 새로 생성합니다.
+    ///
+    /// # Errors
+    ///
+    /// 상위 디렉터리 생성, 데이터베이스 연결 또는 초기화에 실패하면 [`StorageError`]를 반환합니다.
     pub fn open(path: &Path) -> Result<Self, StorageError> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -18,12 +32,17 @@ impl SqliteNoteRepository {
         Self::initialize(Connection::open(path)?)
     }
 
+    /// 메모리에서만 유지되는 SQLite 저장소를 생성합니다.
+    ///
+    /// # Errors
+    ///
+    /// 데이터베이스 연결 또는 초기화에 실패하면 [`StorageError`]를 반환합니다.
     pub fn open_in_memory() -> Result<Self, StorageError> {
         Self::initialize(Connection::open_in_memory()?)
     }
 
     fn initialize(mut conn: Connection) -> Result<Self, StorageError> {
-        // 자동 저장 중 읽기와 쓰기를 병행하고 일시적인 잠금을 기다린다.
+        // 자동 저장 중 읽기와 쓰기를 병행하고 일시적인 잠금을 기다립니다.
         // https://sqlite.org/wal.html
         conn.execute_batch(
             "PRAGMA busy_timeout = 5000;
@@ -49,7 +68,7 @@ impl SqliteNoteRepository {
 }
 
 fn timestamp(value: OffsetDateTime) -> Result<String, StorageError> {
-    // TEXT 정렬이 시간순과 일치하도록 UTC와 고정 소수점 9자리를 사용한다.
+    // TEXT 정렬이 시간순과 일치하도록 UTC와 고정 소수점 9자리를 사용합니다.
     let utc = value
         .checked_to_offset(UtcOffset::UTC)
         .ok_or_else(|| StorageError::InvalidTimestamp(value.to_string()))?;
@@ -130,9 +149,11 @@ impl NoteRepository for SqliteNoteRepository {
 
     fn create(&self, note: &Note) -> Result<Note, StorageError> {
         let bounds = note.bounds.sanitized();
-        self.conn.execute("INSERT INTO notes
-            (id,body,color,always_on_top,is_open,pos_x,pos_y,width,height,created_at,updated_at,deleted_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        self.conn.execute(
+            "INSERT INTO notes
+            (id, body, color, always_on_top, is_open, pos_x, pos_y, width, height,
+             created_at, updated_at, deleted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 note.id.to_string(),
                 note.body,
@@ -146,7 +167,8 @@ impl NoteRepository for SqliteNoteRepository {
                 timestamp(note.created_at)?,
                 timestamp(note.updated_at)?,
                 note.deleted_at.map(timestamp).transpose()?,
-            ])?;
+            ],
+        )?;
         Ok(Note {
             bounds,
             ..note.clone()
@@ -194,7 +216,11 @@ impl NoteRepository for SqliteNoteRepository {
     }
 
     fn restore(&self, id: NoteId, now: OffsetDateTime) -> Result<Note, StorageError> {
-        let mut stmt = self.conn.prepare("UPDATE notes SET deleted_at = NULL, updated_at = ?, is_open = 1 WHERE id = ? RETURNING *")?;
+        let mut stmt = self.conn.prepare(
+            "UPDATE notes SET
+            deleted_at = NULL, updated_at = ?, is_open = 1
+            WHERE id = ? RETURNING *",
+        )?;
         let mut rows = stmt.query(params![timestamp(now)?, id.to_string()])?;
         read_note(rows.next()?.ok_or(StorageError::NoteNotFound(id))?)
     }
@@ -220,8 +246,8 @@ mod tests {
 
     #[test]
     fn file_database_uses_wal_and_persists_notes() {
-        let dir = crate::temp_dir();
-        let path = dir.join("data/sticky-memo.sqlite");
+        let dir = crate::TestTempDir::new();
+        let path = dir.path().join("data/sticky-memo.sqlite");
         let repo = SqliteNoteRepository::open(&path).unwrap();
         let mode: String = repo
             .conn
@@ -245,24 +271,22 @@ mod tests {
         drop(repo);
         let repo = SqliteNoteRepository::open(&path).unwrap();
         assert_eq!(repo.get(note.id).unwrap(), Some(note));
-        drop(repo);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn create_and_patch_sanitize_bounds_and_preserve_unset_fields() {
         let repo = SqliteNoteRepository::open_in_memory().unwrap();
         let mut note = Note::new("원본", StickyColor::Mint, NOW);
-        note.bounds.x = Some(5.);
-        note.bounds.width = -1.;
+        note.bounds.x = Some(5.0);
+        note.bounds.width = -1.0;
         let created = repo.create(&note).unwrap();
         assert_eq!(created.bounds, note.bounds.sanitized());
         assert_eq!(repo.get(note.id).unwrap(), Some(created));
         let bounds = WindowBounds {
             x: Some(f32::NAN),
-            y: Some(-10.),
-            width: 400.,
-            height: 0.,
+            y: Some(-10.0),
+            width: 400.0,
+            height: 0.0,
         };
         let patch = NotePatch {
             body: Some("수정".into()),
@@ -286,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn trash_restore_and_purge() {
+    fn soft_delete_restore_and_purge_update_search_results() {
         let repo = SqliteNoteRepository::open_in_memory().unwrap();
         let note = Note::new("주간회의록", StickyColor::Sky, NOW);
         let id = note.id;
@@ -327,7 +351,7 @@ mod tests {
             repo.restore(id, NOW).map(drop),
             repo.purge(id),
         ] {
-            assert!(matches!(result,Err(StorageError::NoteNotFound(found)) if found == id));
+            assert!(matches!(result, Err(StorageError::NoteNotFound(found)) if found == id));
         }
     }
 
@@ -400,7 +424,7 @@ mod tests {
             .execute("UPDATE notes SET updated_at = 'bad'", [])
             .unwrap();
         assert!(
-            matches!(repo.get(note.id),Err(StorageError::InvalidTimestamp(value)) if value=="bad")
+            matches!(repo.get(note.id), Err(StorageError::InvalidTimestamp(value)) if value == "bad")
         );
     }
 }
