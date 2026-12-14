@@ -3,11 +3,14 @@
 mod autostart;
 mod desktop;
 mod error;
+mod hotkey;
 mod instance;
+mod tray;
 mod window;
 
 pub use autostart::{AutoStart, OsAutoStart};
-pub use desktop::{DesktopBridge, HotkeyConfig, PlatformEvent};
+pub use desktop::{DesktopBridge, PlatformEvent};
 pub use error::PlatformError;
+pub use hotkey::HotkeyConfig;
 pub use instance::SingleInstanceGuard;
 pub use window::{active_monitors, set_window_always_on_top};
