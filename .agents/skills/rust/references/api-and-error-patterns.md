@@ -19,7 +19,7 @@
   - `to_markdown(&self) -> String`: 할당·직렬화 동반
   - `into_inner(self) -> Inner`: 소유권 이동
 - **게터에 `get_`을 붙이지 않습니다 (`C-GETTER`).**
-  - 필드·속성 접근은 `notes(&self)`, `title(&self)`, `is_dark(self)`처럼 명사·술어로 짓습니다.
+  - 필드·속성 접근은 `items(&self)`, `title(&self)`, `is_active(self)`처럼 명사·술어로 짓습니다.
   - 키·인덱스로 단일 항목을 조회하는 리포지토리/컬렉션 메서드(`get(&self, id) -> Result<Option<T>, E>`)만 `get`을 사용합니다.
 - **호출자 유연성**: 읽기 전용 경로·문자열 매개변수는 `&Path`, `&str`, `impl Into<String>`(소유 저장 시)을 일관되게 선택합니다.
 
@@ -30,11 +30,11 @@
   use thiserror::Error;
 
   #[derive(Debug, Error)]
-  pub enum StorageError {
-      #[error("SQLite 오류: {0}")]
-      Sqlite(#[from] rusqlite::Error),
-      #[error("메모를 찾을 수 없습니다: {0}")]
-      NoteNotFound(NoteId),
+  pub enum RepoError {
+      #[error("데이터베이스 오류: {0}")]
+      Db(#[from] rusqlite::Error),
+      #[error("항목을 찾을 수 없습니다: {0}")]
+      NotFound(ItemId),
   }
   ```
 - **바이너리 앱 경계**: 최상위 실행 경로에서만 `anyhow::Result`와 `.context("...")`를 사용하고, UI 내부 복구 가능 실패는 상태 기록과 `tracing::error!`로 처리합니다.
@@ -78,4 +78,4 @@ impl Drop for TestTempDir {
 
 - 크레이트 루트 `src/lib.rs` 최상단에 `//!` 한 문단 요약을 둡니다.
 - 공개 타입·함수 바로 위에 `///` 한 문장 요약을 적고, `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`가 경고 없이 통과하는지 확인합니다.
-- intra-doc 링크(`[Note]`, `[StorageError]`)를 사용해 이름 변경 시 `rustdoc::broken_intra_doc_links`로 즉시 감지합니다.
+- intra-doc 링크(`[Item]`, `[RepoError]`)를 사용해 이름 변경 시 `rustdoc::broken_intra_doc_links`로 즉시 감지합니다.
