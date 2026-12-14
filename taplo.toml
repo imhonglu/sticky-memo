@@ -1,9 +1,8 @@
 # Cargo.toml·mise.toml 등 TOML 파일의 정렬과 줄바꿈 일관성을 강제합니다.
+# 들여쓰기와 키·배열 정렬은 Taplo 기본값을 그대로 사용합니다.
 #
-# 참고: https://taplo.tamasfe.dev/configuration/formatting-options.html
+# 참고: https://taplo.tamasfe.dev/configuration/formatter-options.html
 
 [formatting]
+# rustfmt.toml의 max_width = 100과 열 너비를 통일하기 위해 기본값(80)을 덮어씁니다.
 column_width = 100
-indent_string = "  "
-reorder_arrays = false
-reorder_keys = false

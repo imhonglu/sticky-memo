@@ -5,6 +5,8 @@
 # 참고: https://mise.jdx.dev/lang/rust.html
 
 [tools]
+# 로컬과 CI에서 같은 검증 결과를 재현하도록 도구 버전을 고정하고 mise.lock으로 관리합니다.
+# https://mise.jdx.dev/dev-tools/mise-lock.html
 # default 프로파일은 rustc·cargo·rustfmt·clippy를 함께 설치합니다.
 # 참고: https://mise.jdx.dev/lang/rust.html
 rust = { version = "1.100.1", profile = "default" }
@@ -22,33 +24,38 @@ run = [
   "cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged",
 ]
 
+# 검사·문서·테스트 중 Cargo.lock 갱신이 필요하면 즉시 실패하도록 --locked를 사용합니다.
+# https://doc.rust-lang.org/cargo/commands/cargo-build.html#option-cargo-build---locked
 [tasks.check]
 description = "포맷 → 철자 → 린트·타입 → 문서 → 공급망·라이선스 → 테스트 전체 검증"
 run = [
   "taplo fmt --check",
   "cargo fmt --all -- --check",
   "typos",
-  "cargo clippy --workspace --all-targets -- -D warnings",
+  "cargo clippy --locked --workspace --all-targets -- -D warnings",
   { task = "doc" },
   "cargo deny check",
-  "cargo nextest run --workspace",
+  "cargo nextest run --locked --workspace",
 ]
 
 [tasks.doc]
 description = "워크스페이스 rustdoc 경고·깨진 링크 검사"
 env = { RUSTDOCFLAGS = "-D warnings" }
-run = "cargo doc --workspace --no-deps"
+run = "cargo doc --locked --workspace --no-deps"
 
 [tasks.test]
 description = "워크스페이스 전체 테스트 실행 (cargo-nextest)"
-run = "cargo nextest run --workspace"
+run = "cargo nextest run --locked --workspace"
 
 [tasks.dev]
 description = "GPUI 스티키 메모 데스크톱 앱 실행"
 run = "cargo run -p sticky-memo-app"
 
 [tasks.update]
-description = "개발 도구와 Cargo 의존성 최신 버전 갱신"
+# 품질 도구 5종과 mise.lock·Cargo.lock을 갱신합니다.
+# 최소 지원 버전을 명시적으로 관리하도록 Rust 툴체인은 Cargo.toml의 rust-version(MSRV)과 함께 별도로 갱신합니다.
+# https://doc.rust-lang.org/cargo/reference/rust-version.html
+description = "품질 도구 5종과 mise.lock·Cargo.lock 갱신 (Rust 툴체인은 rust-version(MSRV)과 함께 별도 갱신)"
 run = [
   "mise use --pin --path mise.toml cargo-nextest@latest cargo-deny@latest typos@latest taplo@latest lefthook@latest",
   "mise lock --platform macos-arm64,windows-x64",

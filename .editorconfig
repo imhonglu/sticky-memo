@@ -11,8 +11,7 @@ indent_size = 2
 [*.rs]
 indent_size = 4
 
-[*.toml]
-indent_size = 2
-
 [*.md]
+# Markdown 강제 줄바꿈(행 끝 공백 2칸)을 보존하도록 후행 공백을 유지합니다.
+# 참고: https://spec.commonmark.org/0.31.2/#hard-line-breaks
 trim_trailing_whitespace = false

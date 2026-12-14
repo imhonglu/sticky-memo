@@ -7,7 +7,7 @@
 extend-exclude = ["Cargo.lock", "mise.lock", "target/"]
 
 [default.extend-identifiers]
-# Windows API / GPUI / SQLite 고유 약어
+# Windows API, GPUI, SQLite에서 사용하는 약어를 허용합니다.
 HWND = "HWND"
 HMONITOR = "HMONITOR"
 DWM = "DWM"

@@ -1,25 +1,27 @@
-# cargo-deny v2 공급망·라이선스·보안 권고 정책입니다.
+# cargo-deny v2로 공급망·라이선스·보안 권고를 검사합니다.
 # 참고: https://embarkstudios.github.io/cargo-deny/
 
 [graph]
+# Windows x64 배포 환경과 Apple Silicon macOS 개발 환경에서 사용하는 의존성을 검사합니다.
+# https://embarkstudios.github.io/cargo-deny/checks/cfg.html
 targets = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
 
-[advisories]
-yanked = "warn"
-
 [bans]
-multiple-versions = "warn"
+# 외부 의존성의 버전 범위가 무제한으로 확장되지 않도록 와일드카드를 차단합니다.
 wildcards = "deny"
 # 워크스페이스 내부 경로 의존성(path = "crates/*")은 publish = false 크레이트이므로 허용합니다.
 # 참고: https://embarkstudios.github.io/cargo-deny/checks/bans/cfg.html#the-allow-wildcard-paths-field-optional
 allow-wildcard-paths = true
 
 [sources]
+# 공급망을 crates.io로 제한하기 위해 미승인 레지스트리와 Git 출처를 차단합니다.
+# https://embarkstudios.github.io/cargo-deny/checks/sources/cfg.html
 unknown-registry = "deny"
 unknown-git = "deny"
-allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 
 [licenses]
+# 지원 타깃의 의존성에 필요한 라이선스만 허용해 새 라이선스가 추가되면 배포 조건을 검토합니다.
+# https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html
 allow = [
   "0BSD",
   "MIT",

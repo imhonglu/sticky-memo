@@ -31,23 +31,14 @@ commit-msg:
 pre-push:
   commands:
     protect-main:
-      # Git pre-push stdin으로 원격 main 직접 푸시와 삭제를 차단하고, 빈 원격의 최초 main 생성만 허용합니다.
-      # lefthook 기본 TTY에서 while read가 멈추는 현상을 방지하기 위해 use_stdin을 명시합니다.
-      # 참고: https://git-scm.com/docs/githooks#_pre_push
+      # Windows에서는 Git for Windows의 POSIX sh 환경에서 실행합니다.
+      # 원격 main의 생성·갱신·삭제를 모두 차단하도록 Git의 pre-push 입력을 표준 입력으로 전달합니다.
+      # https://git-scm.com/docs/githooks#_pre_push
+      # https://lefthook.dev/configuration/use_stdin.html
       use_stdin: true
       run: |
-        is_zero_oid() {
-          case "$1" in
-            ""|*[!0]*) return 1 ;;
-            *) return 0 ;;
-          esac
-        }
-
-        while read -r _local_ref local_sha remote_ref remote_sha; do
+        while read -r _local_ref _local_sha remote_ref _remote_sha; do
           if [ "$remote_ref" = "refs/heads/main" ]; then
-            if is_zero_oid "$remote_sha" && ! is_zero_oid "$local_sha"; then
-              continue
-            fi
             echo "main 브랜치에 직접 푸시하거나 삭제할 수 없습니다. 작업 브랜치에서 PR을 생성하세요." >&2
             exit 1
           fi
