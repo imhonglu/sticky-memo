@@ -16,9 +16,9 @@ impl NoteId {
         Self(Uuid::now_v7())
     }
 
-    /// 메모 식별자의 UUID 값을 반환합니다.
-    pub fn as_uuid(&self) -> Uuid {
-        self.0
+    /// 메모 식별자의 UUID 참조를 반환합니다.
+    pub fn as_uuid(&self) -> &Uuid {
+        &self.0
     }
 }
 
@@ -40,7 +40,10 @@ impl FromStr for NoteId {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Uuid::parse_str(value)
             .map(Self)
-            .map_err(|_| DomainError::InvalidNoteId(value.to_owned()))
+            .map_err(|source| DomainError::InvalidNoteId {
+                value: value.to_owned(),
+                source,
+            })
     }
 }
 
@@ -61,8 +64,18 @@ pub struct Note {
 impl Note {
     /// 지정한 본문과 색상으로 열린 상태의 메모를 생성합니다.
     pub fn new(body: impl Into<String>, color: StickyColor, now: OffsetDateTime) -> Self {
+        Self::with_id(NoteId::new(), body, color, now)
+    }
+
+    /// 지정한 식별자와 본문, 색상, 시각으로 열린 상태의 메모를 생성합니다.
+    pub fn with_id(
+        id: NoteId,
+        body: impl Into<String>,
+        color: StickyColor,
+        now: OffsetDateTime,
+    ) -> Self {
         Self {
-            id: NoteId::new(),
+            id,
             body: body.into(),
             color,
             always_on_top: false,
@@ -116,6 +129,8 @@ pub struct NotePatch {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error;
+
     use super::*;
 
     #[test]
@@ -123,10 +138,34 @@ mod tests {
         let id = NoteId::new();
         assert_eq!(id.as_uuid().get_version_num(), 7);
         assert_eq!(id.to_string().parse(), Ok(id));
-        assert_eq!(
-            "".parse::<NoteId>(),
-            Err(DomainError::InvalidNoteId(String::new()))
-        );
+    }
+
+    #[test]
+    fn invalid_note_id_preserves_input_and_uuid_error() {
+        for value in ["", "잘못된 ID"] {
+            let error = value.parse::<NoteId>().unwrap_err();
+            let source = Uuid::parse_str(value).unwrap_err();
+            assert_eq!(
+                error.source().and_then(|e| e.downcast_ref::<uuid::Error>()),
+                Some(&source)
+            );
+            assert_eq!(
+                error,
+                DomainError::InvalidNoteId {
+                    value: value.to_owned(),
+                    source,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn with_id_is_deterministic() {
+        let id = NoteId(Uuid::nil());
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let note = Note::with_id(id, "본문", StickyColor::Mint, now);
+        assert_eq!(note.id, id);
+        assert_eq!(note, Note::with_id(id, "본문", StickyColor::Mint, now));
     }
 
     #[test]
