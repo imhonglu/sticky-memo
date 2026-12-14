@@ -227,7 +227,9 @@ impl NoteHubView {
                     .hover(move |s| s.border_color(ring.opacity(0.6)))
                     .p(px(2.0))
                     .cursor_pointer()
-                    .tooltip(move |window, cx| Tooltip::new(color.label()).build(window, cx))
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(crate::theme::color_label(color)).build(window, cx)
+                    })
                     .child(
                         div()
                             .size(px(14.0))

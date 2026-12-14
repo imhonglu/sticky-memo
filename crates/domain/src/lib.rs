@@ -9,7 +9,7 @@ mod note;
 mod note_id;
 mod window;
 
-pub use color::{StickyColor, StickyPalette};
+pub use color::StickyColor;
 pub use error::DomainError;
 pub use markdown::{
     ChecklistStats, apply_task_toggle, checklist_stats, derive_preview, derive_title,
