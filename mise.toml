@@ -23,15 +23,21 @@ run = [
 ]
 
 [tasks.check]
-description = "포맷 → 철자 → 린트·타입 → 공급망·라이선스 → 테스트 전체 검증"
+description = "포맷 → 철자 → 린트·타입 → 문서 → 공급망·라이선스 → 테스트 전체 검증"
 run = [
   "taplo fmt --check",
   "cargo fmt --all -- --check",
   "typos",
   "cargo clippy --workspace --all-targets -- -D warnings",
+  { task = "doc" },
   "cargo deny check",
   "cargo nextest run --workspace",
 ]
+
+[tasks.doc]
+description = "워크스페이스 rustdoc 경고·깨진 링크 검사"
+env = { RUSTDOCFLAGS = "-D warnings" }
+run = "cargo doc --workspace --no-deps"
 
 [tasks.test]
 description = "워크스페이스 전체 테스트 실행 (cargo-nextest)"
