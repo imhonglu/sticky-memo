@@ -18,14 +18,101 @@ pub(crate) struct StickyThemeColors {
     pub(crate) border: Hsla,
     pub(crate) text: Hsla,
     pub(crate) muted_text: Hsla,
-    pub(crate) link: Hsla,
-    pub(crate) selection: Hsla,
+    link: Hsla,
+    selection: Hsla,
     pub(crate) danger: Hsla,
     pub(crate) swatch: Hsla,
     hover: Hsla,
     active: Hsla,
-    pub(crate) accent_tint: Hsla,
+    accent_tint: Hsla,
     is_dark: bool,
+}
+
+/// 메모의 각 요소에 사용할 색상을 알파 채널이 없는 `0xRRGGBB` 값으로 정의합니다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct StickyPalette {
+    background: u32,
+    header: u32,
+    border: u32,
+    text: u32,
+    muted_text: u32,
+    swatch: u32,
+}
+
+/// 화면에 표시할 한국어 색상 이름을 반환합니다.
+pub(crate) fn color_label(color: StickyColor) -> &'static str {
+    match color {
+        StickyColor::Yellow => "노랑",
+        StickyColor::Mint => "민트",
+        StickyColor::Sky => "하늘",
+        StickyColor::Lavender => "라벤더",
+        StickyColor::Rose => "로즈",
+        StickyColor::Graphite => "그래파이트",
+    }
+}
+
+/// 어두운 배경을 사용하는지 확인합니다.
+const fn is_dark(color: StickyColor) -> bool {
+    matches!(color, StickyColor::Graphite)
+}
+
+/// 이 색상에 대응하는 메모 팔레트를 반환합니다.
+const fn palette(color: StickyColor) -> StickyPalette {
+    match color {
+        StickyColor::Yellow => StickyPalette {
+            background: 0xFF_F7_D1,
+            header: 0xFF_F0_B3,
+            border: 0xEB_DA_8E,
+            text: 0x2B_23_0A,
+            // https://rust-lang.github.io/rust-clippy/master/index.html#mistyped_literal_suffixes
+            #[expect(
+                clippy::mistyped_literal_suffixes,
+                reason = "_32는 RGB의 파란색 채널 값이므로 채널별 구분을 유지합니다."
+            )]
+            muted_text: 0x76_65_32,
+            swatch: 0xF3_C9_4E,
+        },
+        StickyColor::Mint => StickyPalette {
+            background: 0xE6_F8_E8,
+            header: 0xD2_F1_D6,
+            border: 0xB3_DF_B9,
+            text: 0x10_2A_18,
+            muted_text: 0x3D_6B_4A,
+            swatch: 0x5E_C5_76,
+        },
+        StickyColor::Sky => StickyPalette {
+            background: 0xE5_F3_FF,
+            header: 0xCF_E8_FF,
+            border: 0xAE_D4_F5,
+            text: 0x0F_26_3A,
+            muted_text: 0x3D_64_85,
+            swatch: 0x5B_AE_F5,
+        },
+        StickyColor::Lavender => StickyPalette {
+            background: 0xF2_EA_FF,
+            header: 0xE5_D6_FF,
+            border: 0xCE_BA_F2,
+            text: 0x25_16_42,
+            muted_text: 0x5F_4B_85,
+            swatch: 0xA6_85_F5,
+        },
+        StickyColor::Rose => StickyPalette {
+            background: 0xFD_E8_EF,
+            header: 0xFA_D4_E1,
+            border: 0xEB_B5_C8,
+            text: 0x3A_12_21,
+            muted_text: 0x80_45_5B,
+            swatch: 0xF0_78_A3,
+        },
+        StickyColor::Graphite => StickyPalette {
+            background: 0x2C_2C_2E,
+            header: 0x24_24_26,
+            border: 0x3E_3E_42,
+            text: 0xF4_F4_F5,
+            muted_text: 0xA1_A1_AA,
+            swatch: 0x52_52_5B,
+        },
+    }
 }
 
 /// RGB 팔레트 값을 유효한 HSLA 색상으로 변환합니다.
@@ -67,8 +154,8 @@ pub(crate) fn open_indicator(swatch: Hsla, background: Hsla) -> Hsla {
 
 /// 메모 색상과 명도에 맞춰 테마 색상을 구성합니다.
 pub(crate) fn sticky_theme(color: StickyColor) -> StickyThemeColors {
-    let palette = color.palette();
-    let is_dark = color.is_dark();
+    let palette = palette(color);
+    let is_dark = is_dark(color);
     let (lightness, hover, active, tint) = if is_dark {
         (1.0, 0.09, 0.16, 0.22)
     } else {
@@ -188,6 +275,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn colors_have_korean_labels() {
+        for (color, label) in [
+            (StickyColor::Yellow, "노랑"),
+            (StickyColor::Mint, "민트"),
+            (StickyColor::Sky, "하늘"),
+            (StickyColor::Lavender, "라벤더"),
+            (StickyColor::Rose, "로즈"),
+            (StickyColor::Graphite, "그래파이트"),
+        ] {
+            assert_eq!(color_label(color), label, "{color:?}");
+        }
+    }
+
+    #[test]
+    fn only_graphite_is_dark() {
+        for color in StickyColor::ALL {
+            assert_eq!(
+                sticky_theme(color).is_dark,
+                color == StickyColor::Graphite,
+                "{color:?}"
+            );
+        }
+    }
+
+    #[test]
     fn contrast_meets_text_and_control_thresholds() {
         let white = palette_color(0xFF_FF_FF);
         let black = palette_color(0);
@@ -215,7 +327,7 @@ mod tests {
             let theme = sticky_theme(color);
             let style = sticky_markdown_style(&theme);
             let editor = editor_colors(&theme);
-            let dark = color.is_dark();
+            let dark = theme.is_dark;
             let check = palette_color(if dark { 0 } else { 0xFF_FF_FF });
             assert_eq!(style.is_dark(), dark);
             assert_eq!(style.selection(), editor.selection);

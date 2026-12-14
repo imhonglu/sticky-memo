@@ -22,4 +22,6 @@ pub enum StorageError {
     DataDirUnavailable,
     #[error("메모를 찾을 수 없습니다: {0}")]
     NoteNotFound(NoteId),
+    #[error("현재 상태에서 요청한 작업을 수행할 수 없습니다: {0}")]
+    InvalidNoteState(NoteId),
 }

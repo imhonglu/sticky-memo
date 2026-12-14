@@ -6,23 +6,27 @@ mod color;
 mod error;
 mod markdown;
 mod note;
+mod note_id;
 mod window;
 
-pub use color::{StickyColor, StickyPalette};
+pub use color::StickyColor;
 pub use error::DomainError;
 pub use markdown::{
     ChecklistStats, apply_task_toggle, checklist_stats, derive_preview, derive_title,
     toggle_checklist_line,
 };
-pub use note::{Note, NoteFilter, NoteId, NotePatch};
+pub use note::{Note, NoteFilter, NotePatch};
+pub use note_id::NoteId;
 pub use window::{
     DEFAULT_STICKY_HEIGHT, DEFAULT_STICKY_WIDTH, MIN_STICKY_HEIGHT, MIN_STICKY_WIDTH, MonitorRect,
-    WindowBounds, clamp_bounds_to_monitors,
+    WindowBounds, clamp_bounds_to_monitors, target_monitor_index,
 };
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::color::StickyColor;
+    use crate::note::Note;
+    use crate::window::{WindowBounds, clamp_bounds_to_monitors};
 
     #[test]
     fn empty_note_can_be_restored_without_monitors() {

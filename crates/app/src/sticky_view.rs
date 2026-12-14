@@ -1,16 +1,15 @@
+//! 메모 창의 편집기와 미리보기, 저장 타이머를 조율합니다.
+
+mod header;
+mod save;
+mod status;
+
 use std::{fmt, rc::Rc, time::Duration};
 
-use gpui_kit::component::{
-    Icon, Selectable as _, Sizable as _, TitleBar,
-    button::{Button, ButtonVariants as _},
-    native_menu::NativeMenu,
-    popover::Popover,
-    text::TaskToggleEvent,
-};
+use gpui_kit::component::{native_menu::NativeMenu, text::TaskToggleEvent};
 use gpui_kit::{
-    Anchor, App, Context, Edges, Entity, FocusHandle, IntoElement, Render, SharedString,
+    App, Context, Edges, Entity, EntityId, FocusHandle, IntoElement, Render, SharedString,
     Subscription, Task, Window,
-    assets::IconName,
     base::{
         TextView,
         input::{Copy, Cut, InputEvent, Paste, SelectAll, Textarea, TextareaState},
@@ -24,54 +23,16 @@ use sticky_memo_domain::{
     MIN_STICKY_HEIGHT, MIN_STICKY_WIDTH, NoteId, StickyColor, WindowBounds, apply_task_toggle,
 };
 
+pub(crate) use self::save::PendingEdit;
+use self::{
+    save::{EditorSaveState, SaveScope, preview_target},
+    status::ActionError,
+};
 use crate::{
     NewStickyNote, ToggleAlwaysOnTop, TogglePreview,
-    app_state::{AppStore, shortcut_label},
-    theme::{
-        StickyThemeColors, sticky_danger_button, sticky_editor_style, sticky_icon_button,
-        sticky_markdown_style, sticky_theme,
-    },
+    app_state::AppStore,
+    theme::{sticky_editor_style, sticky_markdown_style, sticky_theme},
 };
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SaveScope {
-    Body,
-    Bounds,
-    All,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SaveFailure {
-    Changes,
-    Close,
-}
-
-enum ActionError {
-    Pin {
-        enabled: bool,
-        message: &'static str,
-    },
-    Color(StickyColor),
-    Task(TaskToggleEvent),
-}
-
-impl ActionError {
-    fn message(&self) -> &'static str {
-        match self {
-            Self::Pin { message, .. } => message,
-            Self::Color(_) => "메모 색상을 저장하지 못했습니다.",
-            Self::Task(_) => "체크박스를 변경하지 못했습니다.",
-        }
-    }
-}
-
-fn preview_target(
-    previewing: bool,
-    dirty: bool,
-    save: impl FnOnce(SaveScope) -> bool,
-) -> Option<bool> {
-    (!dirty || save(SaveScope::Body)).then_some(!previewing)
-}
 
 /// 개별 메모의 편집과 마크다운 미리보기를 담당합니다.
 pub(crate) struct StickyNoteView {
@@ -80,11 +41,9 @@ pub(crate) struct StickyNoteView {
     editor: Entity<TextareaState>,
     focus: FocusHandle,
     preview_body: Option<SharedString>,
-    dirty: bool,
-    pending_bounds: Option<WindowBounds>,
+    save_state: EditorSaveState,
     body_task: Option<Task<()>>,
     bounds_task: Option<Task<()>>,
-    failure: Option<SaveFailure>,
     action_error: Option<ActionError>,
     _subscriptions: Vec<Subscription>,
 }
@@ -94,10 +53,10 @@ fn current_bounds(window: &Window) -> Option<WindowBounds> {
     window
         .is_visible()
         .then(|| window.window_bounds())
-        .and_then(restore_bounds)
+        .and_then(bounds_for_save)
 }
 
-fn restore_bounds(state: gpui_kit::WindowBounds) -> Option<WindowBounds> {
+fn bounds_for_save(state: gpui_kit::WindowBounds) -> Option<WindowBounds> {
     // 최대화와 전체 화면에서도 GPUI가 보관한 일반 창의 복원 좌표를 사용합니다.
     let bounds = state.get_bounds();
     let x = f32::from(bounds.origin.x);
@@ -167,7 +126,11 @@ impl StickyNoteView {
         let edits = cx.subscribe(&editor, |this, _, event: &InputEvent, cx| {
             // 미리보기의 체크박스 변경은 즉시 저장하므로 디바운스 대상에서 제외합니다.
             if matches!(event, InputEvent::Change) && this.preview_body.is_none() {
-                this.dirty = true;
+                let had_close_error = this.save_state.close_failed();
+                this.save_state.mark_body_dirty();
+                if had_close_error {
+                    cx.notify();
+                }
                 this.body_task = Some(cx.spawn(async move |view, cx| {
                     cx.background_executor()
                         .timer(Duration::from_millis(300))
@@ -179,7 +142,7 @@ impl StickyNoteView {
         let changes = cx.observe(&store, |_, _, cx| cx.notify());
         let moved = cx.observe_window_bounds(window, |this, window, cx| {
             if let Some(bounds) = current_bounds(window) {
-                this.pending_bounds = Some(bounds);
+                this.save_state.set_bounds(bounds);
                 this.bounds_task = Some(cx.spawn(async move |view, cx| {
                     cx.background_executor()
                         .timer(Duration::from_millis(250))
@@ -201,82 +164,83 @@ impl StickyNoteView {
             editor,
             focus: cx.focus_handle(),
             preview_body: None,
-            dirty: false,
-            pending_bounds: None,
+            save_state: EditorSaveState::default(),
             body_task: None,
             bounds_task: None,
-            failure: None,
             action_error: None,
             _subscriptions: vec![edits, changes, moved],
         }
     }
 
-    /// 편집기에서 시작한 저장도 종료와 삭제 시 사용하는 저장 경로로 전달합니다.
-    fn save(&mut self, scope: SaveScope, cx: &mut Context<'_, Self>) -> bool {
-        let store = self.store.clone();
-        store.update(cx, |store, cx| {
-            if scope == SaveScope::All {
-                self.flush_editor(store, cx)
-            } else {
-                self.save_pending(store, scope, cx)
-            }
-        })
+    /// 앱 종료 시에도 저장소 관찰자에게 알릴 수 있도록 엔티티 ID를 반환합니다.
+    pub(crate) fn store_id(&self) -> EntityId {
+        self.store.entity_id()
     }
 
-    /// 대기 중인 두 타이머를 취소하고 최신 본문과 정상 창 좌표를 동기 저장합니다.
-    pub(crate) fn flush_editor(&mut self, store: &mut AppStore, cx: &mut App) -> bool {
+    /// 창을 열 때 저장하지 못한 열림 상태와 보정 좌표를 재시도 대상으로 등록합니다.
+    pub(crate) fn open_save_failed(&mut self, bounds: WindowBounds, cx: &mut Context<'_, Self>) {
+        self.save_state.mark_open_save_failed(bounds);
+        cx.notify();
+    }
+
+    fn pending_edit(&self, scope: SaveScope, cx: &App) -> Option<PendingEdit> {
+        self.save_state
+            .pending(scope, || self.editor.read(cx).text().to_string())
+    }
+
+    /// 두 타이머를 취소하고 아직 저장하지 않은 변경만 반환합니다.
+    pub(crate) fn prepare_flush(&mut self, cx: &App) -> Option<PendingEdit> {
         self.body_task = None;
         self.bounds_task = None;
-        self.save_pending(store, SaveScope::All, cx)
+        self.pending_edit(SaveScope::All, cx)
     }
 
-    fn save_pending(&mut self, store: &mut AppStore, scope: SaveScope, cx: &mut App) -> bool {
-        // 창 제거 직전에 전달된 이동 이벤트가 닫힘 또는 삭제 상태를 되돌리지 않도록 합니다.
-        if !store.is_window_open(self.note_id) {
-            return true;
-        }
-        let save_body = scope != SaveScope::Bounds && self.dirty;
-        let body = save_body.then(|| self.editor.read(cx).text().to_string());
-        let bounds = if scope == SaveScope::Body {
-            None
-        } else {
-            self.pending_bounds
+    /// 동기 저장의 결과를 해당 변경에만 반영하고 오류 표시를 갱신합니다.
+    pub(crate) fn complete_save(
+        &mut self,
+        pending: &PendingEdit,
+        saved: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.save_state.complete(pending, saved);
+        cx.notify();
+    }
+
+    fn save(&mut self, scope: SaveScope, cx: &mut Context<'_, Self>) -> bool {
+        let pending = match scope {
+            SaveScope::All => self.prepare_flush(cx),
+            SaveScope::Body | SaveScope::Bounds => self.pending_edit(scope, cx),
         };
-        let saved = store.save_editor(self.note_id, body, bounds);
-        if saved {
-            if save_body {
-                self.dirty = false;
-            }
-            if bounds.is_some() {
-                self.pending_bounds = None;
-            }
-            if !self.dirty && self.pending_bounds.is_none() {
-                self.failure = None;
-            }
-        } else {
-            self.failure = Some(SaveFailure::Changes);
-        }
-        cx.notify(self.store.entity_id());
+        let Some(mut pending) = pending else {
+            return true;
+        };
+        let saved = self.store.update(cx, |store, cx| {
+            let saved = store.save_editor(self.note_id, &mut pending);
+            cx.notify();
+            saved
+        });
+        self.complete_save(&pending, saved, cx);
         saved
     }
 
     /// 마지막 좌표는 닫힘 상태와 함께 저장하고 실패하면 창과 편집 내용을 유지합니다.
     fn close(&mut self, window: &Window, cx: &mut Context<'_, Self>) -> bool {
-        let bounds = current_bounds(window).or(self.pending_bounds.take());
-        let closed = self.save(SaveScope::All, cx)
+        self.body_task = None;
+        self.bounds_task = None;
+        let bounds = current_bounds(window).or(self.save_state.pending_bounds());
+        let closed = self.save(SaveScope::Body, cx)
             && self.store.update(cx, |store, cx| {
                 store.close_sticky_window(self.note_id, bounds, cx)
             });
         if !closed {
-            self.pending_bounds = bounds;
-            self.failure = Some(SaveFailure::Close);
+            self.save_state.mark_close_failed(bounds);
             cx.notify();
         }
         closed
     }
 
     fn retry_save(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.failure == Some(SaveFailure::Close) {
+        if self.save_state.close_failed() {
             if self.close(window, cx) {
                 window.remove_window();
             }
@@ -304,7 +268,7 @@ impl StickyNoteView {
                 if matches!(self.action_error, Some(ActionError::Task(_))) {
                     self.action_error = None;
                 }
-                self.dirty = true;
+                self.save_state.mark_body_dirty();
                 self.save(SaveScope::Body, cx);
             }
             Err(error) => {
@@ -366,21 +330,10 @@ impl StickyNoteView {
         saved
     }
 
-    fn retry_action(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        match self.action_error.take() {
-            Some(ActionError::Pin { enabled, .. }) => self.set_pin(enabled, window, cx),
-            Some(ActionError::Color(color)) => {
-                self.set_color(color, cx);
-            }
-            Some(ActionError::Task(event)) => self.toggle_task(&event, window, cx),
-            None => {}
-        }
-        cx.notify();
-    }
-
     /// 미리보기로 전환하기 전에 편집 내용을 저장하고 입력 포커스를 이동합니다.
     fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(show) = preview_target(self.preview_body.is_some(), self.dirty, |scope| {
+        let state = self.save_state;
+        let Some(show) = preview_target(self.preview_body.is_some(), &state, |scope| {
             self.body_task = None;
             self.save(scope, cx)
         }) else {
@@ -399,213 +352,6 @@ impl StickyNoteView {
                 .update(cx, |editor, cx| editor.focus(window, cx));
         }
         cx.notify();
-    }
-
-    fn picker(selected: StickyColor, theme: &StickyThemeColors, cx: &Context<'_, Self>) -> Popover {
-        let trigger = Button::new("color")
-            .small()
-            .custom(sticky_icon_button(theme, false, cx))
-            .compact()
-            .w_6()
-            .p_0()
-            .tooltip("메모 색상")
-            .child(
-                div()
-                    .size(px(14.0))
-                    .rounded_full()
-                    .bg(theme.swatch)
-                    .border_1()
-                    .border_color(theme.muted_text),
-            );
-        let view = cx.weak_entity();
-        Popover::new("color-popover")
-            .anchor(Anchor::TopRight)
-            .trigger(trigger)
-            .content(move |_, _, cx| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .children(StickyColor::ALL.map(|color| {
-                        let view = view.clone();
-                        let palette = sticky_theme(color);
-                        div()
-                            .id(color.as_str())
-                            .size(px(20.0))
-                            .border_1()
-                            .border_color(palette.border)
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .bg(palette.swatch)
-                            .text_color(palette.text)
-                            .hover(|s| s.opacity(0.8))
-                            .when(color == selected, |dot| {
-                                dot.child(Icon::new(IconName::Check).xsmall())
-                            })
-                            .on_click(cx.listener(move |state, _, window, cx| {
-                                if let Ok(true) =
-                                    view.update(cx, |view, cx| view.set_color(color, cx))
-                                {
-                                    state.dismiss(window, cx);
-                                }
-                            }))
-                    }))
-            })
-    }
-
-    fn status_bar(theme: &StickyThemeColors) -> gpui_kit::Div {
-        div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap_1()
-            .border_t_1()
-            .border_color(theme.border)
-            .px_4()
-            .py_1p5()
-            .text_xs()
-    }
-
-    fn error_bar(
-        theme: &StickyThemeColors,
-        action: Option<&ActionError>,
-        cx: &Context<'_, Self>,
-    ) -> gpui_kit::Div {
-        let message = action.map_or("저장하지 못했습니다.", ActionError::message);
-        let retry = |id| {
-            Button::new(id)
-                .xsmall()
-                .custom(sticky_icon_button(theme, false, cx))
-                .label("다시 시도")
-        };
-        let bar = Self::status_bar(theme)
-            .text_color(theme.danger)
-            .child(div().flex_1().min_w_0().child(message));
-        if action.is_none() {
-            return bar.child(
-                retry("retry-save").on_click(cx.listener(|this, _, window, cx| {
-                    this.retry_save(window, cx);
-                })),
-            );
-        }
-        bar.child(
-            retry("retry-action").on_click(cx.listener(|this, _, window, cx| {
-                this.retry_action(window, cx);
-            })),
-        )
-        .child(
-            Button::new("dismiss-action")
-                .xsmall()
-                .custom(sticky_icon_button(theme, false, cx))
-                .icon(IconName::WindowClose)
-                .tooltip("오류 닫기")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.action_error = None;
-                    cx.notify();
-                })),
-        )
-    }
-
-    fn header(
-        &self,
-        theme: &StickyThemeColors,
-        color: StickyColor,
-        pinned: bool,
-        cx: &Context<'_, Self>,
-    ) -> TitleBar {
-        let button = |id: &'static str, active| {
-            Button::new(id)
-                .small()
-                .custom(sticky_icon_button(theme, active, cx))
-        };
-        let pin = button("pin", pinned)
-            .selected(pinned)
-            .toggled(pinned)
-            .icon(if pinned {
-                IconName::Pin
-            } else {
-                IconName::PinOff
-            })
-            .tooltip(format!("항상 위에 표시 ({})", shortcut_label('P')))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_pin(window, cx)));
-        let preview = button("preview", self.preview_body.is_some())
-            .selected(self.preview_body.is_some())
-            .toggled(self.preview_body.is_some())
-            .icon(if self.preview_body.is_some() {
-                IconName::Pencil
-            } else {
-                IconName::Eye
-            })
-            .tooltip(format!(
-                "{} ({})",
-                if self.preview_body.is_some() {
-                    "편집하기"
-                } else {
-                    "미리보기"
-                },
-                shortcut_label('E')
-            ))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_preview(window, cx)));
-        let delete = Button::new("delete")
-            .small()
-            .custom(sticky_danger_button(theme, cx))
-            .icon(IconName::Trash)
-            .tooltip("삭제")
-            .on_click(cx.listener(|this, _, _, cx| {
-                // 현재 편집기의 이벤트 처리가 끝난 뒤 저장소에서 같은 편집기를 갱신합니다.
-                let store = this.store.clone();
-                let id = this.note_id;
-                cx.defer(move |cx| store.update(cx, |store, cx| store.soft_delete_note(id, cx)));
-            }));
-        // Windows에서 버튼 아래의 Drag 히트박스가 마우스 해제를 가로채지 않도록 합니다.
-        let new_note = div().flex().items_center().occlude().child(
-            button("new", false)
-                .icon(IconName::Plus)
-                .tooltip(format!("새 메모 ({})", shortcut_label('N')))
-                .on_click(cx.listener(|this, _, _, cx| this.new_note(cx))),
-        );
-        let tools = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .pr_2()
-            .occlude()
-            .child(Self::picker(color, theme, cx))
-            .child(pin)
-            .child(preview)
-            .child(delete);
-        #[cfg(not(target_os = "macos"))]
-        let tools = tools
-            .child(div().w(px(1.0)).h(px(14.0)).mx_0p5().bg(theme.border))
-            .child(
-                Button::new("close")
-                    .small()
-                    .custom(sticky_danger_button(theme, cx))
-                    .icon(IconName::WindowClose)
-                    .tooltip("닫기")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.close(window, cx) {
-                            window.remove_window();
-                        }
-                    })),
-            );
-        TitleBar::new()
-            .window_controls(false)
-            .bg(theme.header)
-            .border_color(theme.border)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .h_full()
-                    .items_center()
-                    .child(new_note)
-                    .child(div().flex_1().h_full())
-                    .child(tools),
-            )
     }
 }
 
@@ -649,7 +395,7 @@ impl Render for StickyNoteView {
             )
             .into_any_element()
         };
-        div()
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
@@ -664,24 +410,8 @@ impl Render for StickyNoteView {
             .bg(theme.background)
             .text_color(theme.text)
             .child(header)
-            .child(body)
-            .when_some(self.action_error.as_ref(), |root, error| {
-                root.child(Self::error_bar(&theme, Some(error), cx))
-            })
-            .when(self.failure.is_some(), |root| {
-                root.child(Self::error_bar(&theme, None, cx))
-            })
-            .when(
-                stats.total > 0 && self.failure.is_none() && self.action_error.is_none(),
-                |root| {
-                    root.child(
-                        Self::status_bar(&theme)
-                            .text_color(theme.muted_text)
-                            .child(Icon::new(IconName::ListChecks).xsmall())
-                            .child(format!("{}/{} 완료", stats.completed, stats.total)),
-                    )
-                },
-            )
+            .child(body);
+        self.with_status(root, &theme, stats, cx)
     }
 }
 
@@ -692,24 +422,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preview_only_waits_for_dirty_body_in_either_direction() {
-        for previewing in [true, false] {
-            let mut saves = 0;
-            let target = preview_target(previewing, false, |_| {
-                saves += 1;
-                false
-            });
-            assert_eq!(target, Some(!previewing));
-            assert_eq!(saves, 0);
-            assert_eq!(preview_target(previewing, true, |_| false), None);
-            assert_eq!(
-                preview_target(previewing, true, |scope| scope == SaveScope::Body),
-                Some(!previewing)
-            );
-        }
-    }
-
-    #[test]
     fn saved_bounds_use_normal_geometry_for_every_window_state() {
         let normal = Bounds::new(point(px(-840.0), px(40.0)), size(px(320.0), px(380.0)));
         for state in [
@@ -718,7 +430,7 @@ mod tests {
             GpuiBounds::Fullscreen(normal),
         ] {
             assert_eq!(
-                restore_bounds(state),
+                bounds_for_save(state),
                 Some(WindowBounds {
                     x: Some(-840.0),
                     y: Some(40.0),
@@ -738,7 +450,7 @@ mod tests {
             (f32::NAN, 320.0, 360.0),
         ] {
             let bounds = Bounds::new(point(px(x), px(20.0)), size(px(width), px(height)));
-            assert_eq!(restore_bounds(GpuiBounds::Windowed(bounds)), None);
+            assert_eq!(bounds_for_save(GpuiBounds::Windowed(bounds)), None);
         }
     }
 }

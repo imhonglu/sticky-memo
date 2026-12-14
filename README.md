@@ -11,7 +11,8 @@ Rust와 [GPUI(`gpui-kit`)](https://github.com/longbridge/gpui-kit)로 만드는 
 - **저장소 계층 전용 기능**: `.md` 내보내기와 휴지통 복구는 `sticky-memo-storage`에 구현되어 있으며, 앱 UI 진입점은 후속 과제
 - **Windows 네이티브 통합 + macOS 개발 지원**: 아래 기능을 `platform` 크레이트로 격리해 macOS에서도 일상 개발과 UI 실행 가능
   - 트레이, 전역 단축키, `HWND_TOPMOST` 기반 항상 위에 표시
-  - 단일 인스턴스, 다중 모니터 화면 밖 창 복구, 자동 실행
+  - 단일 인스턴스, 모니터 작업 영역 조회, 자동 실행
+- **화면 밖 스티키 창 복구** 시 앱은 GPUI의 작업 영역 목록을 사용하고, 목록이 비면 `platform`으로 작업 영역을 조회합니다. `domain`은 창 좌표를 화면 안으로 보정하고 GPUI 목록이 있을 때 대상 모니터를 선택합니다.
 - **설치형 + 포터블 병행**: 기본 `%LOCALAPPDATA%` 저장과 `--portable`/`.portable` 마커 기반 포터블 모드 지원
 
 ## 시작
@@ -64,7 +65,7 @@ cargo run -p sticky-memo-app -- --portable
 
 | 경로 | 패키지명 | 역할 |
 | --- | --- | --- |
-| `crates/domain` | `sticky-memo-domain` | 순수 도메인 모델(`Note`, `StickyColor`, `WindowBounds`), 마크다운 체크리스트, 다중 모니터 클램핑 (`#![forbid(unsafe_code)]`) |
+| `crates/domain` | `sticky-memo-domain` | 순수 도메인 모델(`Note`, `StickyColor`, `WindowBounds`), 마크다운 체크리스트, 창 좌표 클램핑·모니터 선택 (`#![forbid(unsafe_code)]`) |
 | `crates/storage` | `sticky-memo-storage` | SQLite(WAL + FTS5 trigram) 마이그레이션, 리포지토리, 경로 해석, `.md` 내보내기 (`#![forbid(unsafe_code)]`) |
 | `crates/platform` | `sticky-memo-platform` | 트레이, 전역 단축키, `HWND_TOPMOST`, 단일 인스턴스, 자동 실행, 모니터 조회(Win32 + macOS 개발 어댑터) |
 | `crates/app` | `sticky-memo-app` | `gpui-kit` 멀티 윈도우 UI(`hub_view`, `sticky_view`, `app_state`, `theme`), 바이너리 `sticky-memo` (`#![forbid(unsafe_code)]`) |

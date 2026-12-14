@@ -124,6 +124,16 @@ pub fn clamp_bounds_to_monitors(bounds: WindowBounds, monitors: &[MonitorRect]) 
     }
 }
 
+/// 보정된 창의 중심점을 포함하는 첫 번째 모니터의 인덱스를 반환합니다.
+/// 창 좌표가 하나라도 없거나 중심점을 포함하는 모니터가 없으면 `None`을 반환합니다.
+pub fn target_monitor_index(bounds: &WindowBounds, monitors: &[MonitorRect]) -> Option<usize> {
+    let x = bounds.x?;
+    let y = bounds.y?;
+    let cx = x + bounds.width / 2.0;
+    let cy = y + bounds.height / 2.0;
+    monitors.iter().position(|m| m.contains_point(cx, cy))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +144,44 @@ mod tests {
         width: 1000.0,
         height: 800.0,
     };
+
+    #[test]
+    fn target_monitor_requires_both_coordinates() {
+        for (x, y) in [(None, Some(0.0)), (Some(0.0), None), (None, None)] {
+            let bounds = WindowBounds {
+                x,
+                y,
+                ..WindowBounds::default()
+            };
+            assert_eq!(target_monitor_index(&bounds, &[PRIMARY]), None);
+        }
+    }
+
+    #[test]
+    fn target_monitor_uses_first_screen_containing_window_center() {
+        let right = MonitorRect {
+            x: PRIMARY.width,
+            ..PRIMARY
+        };
+        let bounds = WindowBounds {
+            x: Some(PRIMARY.width - DEFAULT_STICKY_WIDTH / 2.0),
+            y: Some(0.0),
+            ..WindowBounds::default()
+        };
+        assert_eq!(target_monitor_index(&bounds, &[PRIMARY, right]), Some(1));
+        assert_eq!(target_monitor_index(&bounds, &[right, right]), Some(0));
+    }
+
+    #[test]
+    fn target_monitor_is_absent_when_no_screen_contains_center() {
+        let bounds = WindowBounds {
+            x: Some(0.0),
+            y: Some(700.0),
+            ..WindowBounds::default()
+        };
+        assert_eq!(target_monitor_index(&bounds, &[]), None);
+        assert_eq!(target_monitor_index(&bounds, &[PRIMARY]), None);
+    }
 
     #[test]
     fn no_screens_still_sanitizes_values() {

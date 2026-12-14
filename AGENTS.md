@@ -38,10 +38,10 @@ sticky-memo-app (crates/app)         GPUI(gpui-kit) 멀티 윈도우 UI, 상태 
   └── sticky-memo-domain             순수 비즈니스 모델, 체크리스트 파싱, 창 좌표 클램핑(app 직접 의존)
 ```
 
-- `crates/domain`은 OS, 파일시스템, DB, UI 의존을 두지 않습니다.
+- `crates/domain`은 메모 불변식과 색상 식별자를 소유하며 화면 표현 정책과 OS·파일시스템·DB·UI 의존을 두지 않습니다.
 - `crates/storage`는 SQL과 영속성만 담당하고 UI·Win32를 알지 못합니다.
-- `crates/platform`은 Windows 전용 코드를 `#[cfg(target_os = "windows")]`로 격리하고, macOS 개발 환경에서도 컴파일·실행되도록 비-Windows 구현을 함께 유지합니다.
-- `crates/app`에 SQL 문자열이나 Win32 FFI를 직접 두지 않습니다.
+- `crates/platform`은 `tray`와 `hotkey`를 `DesktopBridge`로 조율하고 Windows에서 창 고정 후 `WS_EX_TOPMOST`를 검증합니다. Windows 전용 코드를 `#[cfg(target_os = "windows")]`로 격리하고, macOS 개발 환경에서도 컴파일·실행되도록 비-Windows 구현을 함께 유지합니다.
+- `crates/app`은 공유 상태(`app_state`), 스티키 창·편집 저장(`sticky_view`), 허브 창(`hub_view`), 화면 표현(`theme`)을 분리합니다. SQL 문자열이나 Win32 FFI를 직접 두지 않습니다.
 
 상세 설계는 [docs/architecture.md](docs/architecture.md), Rust 입문자 기준 작성 규칙은 [docs/conventions.md](docs/conventions.md), Windows 패키징 및 릴리스 정책은 [packaging/README.md](packaging/README.md)에 둡니다.
 

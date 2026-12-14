@@ -1,8 +1,8 @@
 use rusqlite::{Connection, TransactionBehavior};
 
-use crate::StorageError;
+use crate::error::StorageError;
 
-pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 1;
+const CURRENT_SCHEMA_VERSION: i64 = 1;
 
 /// 지원하는 스키마 버전까지 마이그레이션합니다.
 ///
