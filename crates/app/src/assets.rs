@@ -7,7 +7,9 @@ use gpui_kit::{
 
 icon_assets!(ExtraIcons, [Pin, PinOff, Pencil, Trash, ListChecks, Power]);
 
-pub struct AppAssets;
+/// 앱 전용 아이콘과 GPUI 기본 에셋을 함께 제공합니다.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
@@ -26,8 +28,9 @@ impl AssetSource for AppAssets {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gpui_kit::assets::IconName;
+
+    use super::*;
 
     #[test]
     fn loads_toolbar_and_default_icons() {
@@ -45,7 +48,10 @@ mod tests {
             IconName::Check,
         ] {
             let path = icon.path();
-            let data = AppAssets.load(&path).unwrap().unwrap();
+            let data = AppAssets
+                .load(&path)
+                .expect("아이콘 에셋을 읽을 수 없습니다")
+                .expect("도구 모음 또는 기본 아이콘 에셋이 누락되었습니다");
             assert!(data.windows(4).any(|part| part == b"<svg"), "{path}");
         }
     }

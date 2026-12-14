@@ -1,3 +1,5 @@
+//! Sticky Memo의 저장소와 플랫폼 연동을 초기화하고 GPUI 앱을 실행합니다.
+
 #![forbid(unsafe_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -11,13 +13,14 @@ use std::{env, time::Duration};
 
 use anyhow::{Context as _, Result};
 use gpui_kit::{AppContext as _, KeyBinding, QuitMode};
+use tracing_subscriber::EnvFilter;
+
 use sticky_memo_platform::{
     DesktopBridge, HotkeyConfig, OsAutoStart, PlatformError, SingleInstanceGuard,
 };
 use sticky_memo_storage::{SqliteNoteRepository, resolve_data_paths};
-use tracing_subscriber::EnvFilter;
 
-use app_state::AppStore;
+use crate::app_state::AppStore;
 
 gpui_kit::actions!(
     sticky_memo,
@@ -51,15 +54,18 @@ fn run() -> Result<()> {
             tracing::info!("Sticky Memo가 이미 실행 중입니다");
             return Ok(());
         }
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(error).context("단일 인스턴스 잠금 획득 실패"),
     };
     let repo = SqliteNoteRepository::open(&paths.db_path).context("메모 DB 열기 실패")?;
-    let auto_start = OsAutoStart::new("Sticky Memo", env::current_exe()?);
+    let auto_start = OsAutoStart::new(
+        "Sticky Memo",
+        env::current_exe().context("현재 실행 파일 경로 확인 실패")?,
+    );
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            // secondary는 호스트 OS 정보가 필요한 별칭이므로 KeyBinding::load로 해석한다.
+            // secondary는 호스트 OS 정보가 필요한 별칭이므로 KeyBinding::load로 해석합니다.
             let bindings = shortcuts()
                 .into_iter()
                 .filter_map(|(key, action)| {
@@ -70,7 +76,7 @@ fn run() -> Result<()> {
                 .collect::<Vec<_>>();
             cx.bind_keys(bindings);
             let bridge = DesktopBridge::try_start(HotkeyConfig::default());
-            // 마지막 창을 닫은 뒤에도 트레이에서 목록을 다시 열 수 있다.
+            // 마지막 창을 닫은 뒤에도 트레이에서 목록을 다시 열 수 있도록 앱을 유지합니다.
             if bridge.is_tray_active() {
                 cx.set_quit_mode(QuitMode::Explicit);
             }

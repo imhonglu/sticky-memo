@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{fmt, time::Duration};
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Selectable as _, Sizable as _, TitleBar,
@@ -10,10 +10,10 @@ use gpui_kit::{
     Context, Entity, FocusHandle, FontWeight, IntoElement, Render, SharedString, Subscription,
     Window, assets::IconName, div, prelude::*, px,
 };
+use time::OffsetDateTime;
+
 use sticky_memo_domain::{Note, StickyColor};
 use sticky_memo_storage::StorageMode;
-
-use time::OffsetDateTime;
 
 use crate::{
     FocusSearch, NewStickyNote,
@@ -21,7 +21,8 @@ use crate::{
     theme::{format_relative_time, sticky_theme},
 };
 
-pub struct NoteHubView {
+/// 메모 검색과 색상 필터를 제공하고 목록을 표시합니다.
+pub(crate) struct NoteHubView {
     store: Entity<AppStore>,
     focus: FocusHandle,
     search_input: Entity<InputState>,
@@ -29,8 +30,22 @@ pub struct NoteHubView {
     _clock: gpui_kit::Task<()>,
 }
 
+impl fmt::Debug for NoteHubView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NoteHubView")
+            .field("store_id", &self.store.entity_id())
+            .field("search_input_id", &self.search_input.entity_id())
+            .finish_non_exhaustive()
+    }
+}
+
 impl NoteHubView {
-    pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    /// 검색 입력과 메모 목록을 연결하고 상대 시간 표시를 매분 갱신합니다.
+    pub(crate) fn new(
+        store: Entity<AppStore>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
         window.set_window_title("Sticky Memo");
         let query = store.read(cx).filter().search.clone();
         let search_input = cx.new(|cx| {
@@ -72,6 +87,7 @@ impl NoteHubView {
         }
     }
 
+    /// 현재 색상 필터를 적용해 새 메모를 엽니다.
     fn new_note(&self, cx: &mut Context<'_, Self>) {
         self.store.update(cx, |store, cx| {
             store.create_and_open_note(store.filter().color.unwrap_or_default(), cx);
@@ -184,12 +200,12 @@ impl NoteHubView {
                         cx.theme().transparent
                     })
                     .hover(move |s| s.border_color(ring.opacity(0.6)))
-                    .p(px(2.))
+                    .p(px(2.0))
                     .cursor_pointer()
                     .tooltip(move |window, cx| Tooltip::new(color.label()).build(window, cx))
                     .child(
                         div()
-                            .size(px(14.))
+                            .size(px(14.0))
                             .rounded_full()
                             .bg(sticky_theme(color).swatch),
                     )
@@ -211,6 +227,7 @@ impl NoteHubView {
             )
     }
 
+    /// 메모 요약과 창 상태를 목록 카드로 표시합니다.
     fn card(
         note: &Note,
         opened: bool,
@@ -230,7 +247,7 @@ impl NoteHubView {
             .when(opened, |row| {
                 row.child(
                     div()
-                        .size(px(6.))
+                        .size(px(6.0))
                         .rounded_full()
                         .bg(sticky.swatch)
                         .flex_shrink_0(),
@@ -307,7 +324,7 @@ impl NoteHubView {
             .border_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().background)
-            .child(div().h(px(3.)).w_full().bg(sticky.swatch))
+            .child(div().h(px(3.0)).w_full().bg(sticky.swatch))
             .child(
                 div()
                     .flex()

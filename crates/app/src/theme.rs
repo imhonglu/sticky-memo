@@ -4,41 +4,46 @@ use gpui_kit::{
     component::{ActiveTheme as _, button::ButtonCustomVariant},
     hsla, rgb,
 };
-use sticky_memo_domain::StickyColor;
 use time::OffsetDateTime;
 
-pub struct StickyThemeColors {
-    pub background: Hsla,
-    pub header: Hsla,
-    pub border: Hsla,
-    pub text: Hsla,
-    pub muted_text: Hsla,
-    pub swatch: Hsla,
-    pub hover: Hsla,
-    pub active: Hsla,
-    pub accent_tint: Hsla,
-    pub is_dark: bool,
+use sticky_memo_domain::StickyColor;
+
+/// 메모 창과 목록 카드에 적용할 테마 색상을 정의합니다.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct StickyThemeColors {
+    pub(crate) background: Hsla,
+    pub(crate) header: Hsla,
+    pub(crate) border: Hsla,
+    pub(crate) text: Hsla,
+    pub(crate) muted_text: Hsla,
+    pub(crate) swatch: Hsla,
+    hover: Hsla,
+    active: Hsla,
+    pub(crate) accent_tint: Hsla,
+    is_dark: bool,
 }
 
+/// RGB 팔레트 값을 유효한 HSLA 색상으로 변환합니다.
 fn palette_color(value: u32) -> Hsla {
-    // RGB 변환 시 반올림으로 채도가 1을 조금 넘을 수 있어 hsla로 정규화한다.
+    // RGB 변환 시 반올림으로 채도가 1을 조금 넘을 수 있어 hsla로 정규화합니다.
     let color = Hsla::from(rgb(value));
     hsla(color.h, color.s, color.l, color.a)
 }
 
-pub fn sticky_theme(color: StickyColor) -> StickyThemeColors {
+/// 메모 색상과 명도에 맞춰 테마 색상을 구성합니다.
+pub(crate) fn sticky_theme(color: StickyColor) -> StickyThemeColors {
     let palette = color.palette();
     let is_dark = color.is_dark();
     let (lightness, hover, active, tint) = if is_dark {
-        (1., 0.09, 0.16, 0.18)
+        (1.0, 0.09, 0.16, 0.18)
     } else {
-        (0., 0.06, 0.12, 0.14)
+        (0.0, 0.06, 0.12, 0.14)
     };
     StickyThemeColors {
         is_dark,
-        hover: hsla(0., 0., lightness, hover),
-        active: hsla(0., 0., lightness, active),
-        accent_tint: hsla(0., 0., lightness, tint),
+        hover: hsla(0.0, 0.0, lightness, hover),
+        active: hsla(0.0, 0.0, lightness, active),
+        accent_tint: hsla(0.0, 0.0, lightness, tint),
         background: palette_color(palette.background),
         header: palette_color(palette.header),
         border: palette_color(palette.border),
@@ -48,7 +53,8 @@ pub fn sticky_theme(color: StickyColor) -> StickyThemeColors {
     }
 }
 
-pub fn sticky_icon_button(
+/// 선택 상태에 맞춰 메모 도구 모음의 아이콘 버튼 스타일을 구성합니다.
+pub(crate) fn sticky_icon_button(
     theme: &StickyThemeColors,
     active: bool,
     cx: &App,
@@ -59,7 +65,7 @@ pub fn sticky_icon_button(
         .hover(theme.hover)
         .active(theme.active);
     if active {
-        // GPUI는 기본 배경색을 20% 농도로 그린다. 선택된 버튼은 active 색을 사용한다.
+        // GPUI는 기본 배경색을 20% 농도로 그리므로 선택된 버튼의 호버 배경에는 active 색을 사용합니다.
         button
             .color(theme.accent_tint)
             .active(theme.accent_tint)
@@ -69,7 +75,8 @@ pub fn sticky_icon_button(
     }
 }
 
-pub fn sticky_danger_button(theme: &StickyThemeColors, cx: &App) -> ButtonCustomVariant {
+/// 삭제 버튼에 마우스를 올리면 위험 색상을 표시하도록 설정합니다.
+pub(crate) fn sticky_danger_button(theme: &StickyThemeColors, cx: &App) -> ButtonCustomVariant {
     let danger = cx.theme().danger;
     ButtonCustomVariant::new(cx)
         .foreground(theme.muted_text)
@@ -78,7 +85,8 @@ pub fn sticky_danger_button(theme: &StickyThemeColors, cx: &App) -> ButtonCustom
         .active(danger.opacity(0.18))
 }
 
-pub fn sticky_markdown_style(theme: &StickyThemeColors) -> TextViewStyle {
+/// 메모 테마에 맞춰 마크다운 미리보기 스타일을 구성합니다.
+pub(crate) fn sticky_markdown_style(theme: &StickyThemeColors) -> TextViewStyle {
     TextViewStyle::default()
         .with_foreground(theme.text)
         .with_muted_foreground(theme.muted_text)
@@ -87,7 +95,8 @@ pub fn sticky_markdown_style(theme: &StickyThemeColors) -> TextViewStyle {
         .with_dark(theme.is_dark)
 }
 
-pub fn format_relative_time(updated_at: OffsetDateTime, now: OffsetDateTime) -> String {
+/// 현재 시각의 시간대를 기준으로 수정 시각을 상대 시간이나 날짜로 표시합니다.
+pub(crate) fn format_relative_time(updated_at: OffsetDateTime, now: OffsetDateTime) -> String {
     let elapsed = now - updated_at;
     if elapsed.whole_minutes() < 1 {
         return "방금 전".into();
@@ -115,11 +124,12 @@ pub fn format_relative_time(updated_at: OffsetDateTime, now: OffsetDateTime) -> 
 
 #[cfg(test)]
 mod tests {
+    use time::{Date, Duration, Month};
+
     use super::*;
 
     #[test]
     fn relative_time_uses_calendar_days_and_handles_clock_skew() {
-        use time::{Date, Duration, Month};
         let now = Date::from_calendar_date(2026, Month::January, 4)
             .unwrap()
             .with_hms(12, 0, 0)

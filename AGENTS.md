@@ -19,7 +19,7 @@
 | `mise install` | `mise.lock` 기준 Rust 툴체인과 품질 도구 설치 |
 | `lefthook install` | Git 훅(`.git/hooks`) 연결 |
 | `mise run fix` | TOML·Rust 포맷과 Clippy 자동 수정 |
-| `mise run check` | `taplo` → `rustfmt` → `typos` → `clippy(-D warnings)` → `cargo-deny` → `cargo-nextest` 전체 검증 |
+| `mise run check` | `taplo` → `rustfmt` → `typos` → `clippy(-D warnings)` → `rustdoc(-D warnings)` → `cargo-deny` → `cargo-nextest` 전체 검증 |
 | `mise run test` | `cargo-nextest`로 워크스페이스 테스트 실행 |
 | `mise run dev` | GPUI 데스크톱 앱 실행 |
 | `mise run update` | 개발 도구·`mise.lock`·`Cargo.lock` 갱신 |

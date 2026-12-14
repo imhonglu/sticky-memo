@@ -1,3 +1,5 @@
+use std::fmt;
+
 use gpui_kit::component::{
     Icon, Selectable as _, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
@@ -9,6 +11,7 @@ use gpui_kit::{
     Anchor, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Window,
     assets::IconName, base::TextView, div, prelude::*, px, relative,
 };
+
 use sticky_memo_domain::{NoteId, StickyColor, WindowBounds, apply_task_toggle};
 
 use crate::{
@@ -20,7 +23,8 @@ use crate::{
     },
 };
 
-pub struct StickyNoteView {
+/// 개별 메모의 편집과 마크다운 미리보기를 담당합니다.
+pub(crate) struct StickyNoteView {
     store: Entity<AppStore>,
     note_id: NoteId,
     editor: Entity<TextareaState>,
@@ -31,6 +35,7 @@ pub struct StickyNoteView {
     _subscriptions: Vec<Subscription>,
 }
 
+/// 창의 현재 위치와 크기를 저장용 좌표로 변환합니다.
 fn current_bounds(window: &Window) -> WindowBounds {
     let bounds = window.bounds();
     WindowBounds {
@@ -41,8 +46,18 @@ fn current_bounds(window: &Window) -> WindowBounds {
     }
 }
 
+impl fmt::Debug for StickyNoteView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StickyNoteView")
+            .field("note_id", &self.note_id)
+            .field("preview_mode", &self.preview_mode)
+            .finish_non_exhaustive()
+    }
+}
+
 impl StickyNoteView {
-    pub fn new(
+    /// 편집기 변경과 창 이동을 관찰하고 닫기 전에 본문을 저장합니다.
+    pub(crate) fn new(
         store: Entity<AppStore>,
         note_id: NoteId,
         window: &mut Window,
@@ -86,7 +101,7 @@ impl StickyNoteView {
                         return false;
                     }
                     this.store.update(cx, |store, cx| {
-                        store.on_sticky_window_closed(note_id, Some(current_bounds(window)), cx);
+                        store.on_sticky_window_closed(note_id, current_bounds(window), cx);
                     });
                     true
                 })
@@ -105,6 +120,7 @@ impl StickyNoteView {
         }
     }
 
+    /// 마지막으로 동기화한 본문과 다른 경우에만 저장을 시도합니다.
     fn flush_editor(&mut self, cx: &mut Context<'_, Self>) -> bool {
         let text = self.editor.read(cx).value();
         if text.as_ref() == self.last_synced_body {
@@ -117,6 +133,7 @@ impl StickyNoteView {
         self.save_body(text.to_string(), cx)
     }
 
+    /// 저장 성공 여부를 기록하고 성공한 본문만 동기화 기준으로 사용합니다.
     fn save_body(&mut self, body: String, cx: &mut Context<'_, Self>) -> bool {
         let saved = self.store.update(cx, |store, cx| {
             store.update_body(self.note_id, body.clone(), cx)
@@ -128,12 +145,14 @@ impl StickyNoteView {
         saved
     }
 
+    /// 마지막으로 동기화한 본문을 편집기에 반영합니다.
     fn sync_editor(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.editor.update(cx, |editor, cx| {
             editor.set_value(self.last_synced_body.clone(), window, cx);
         });
     }
 
+    /// 미리보기의 체크 상태 변경을 저장한 뒤 편집기에 반영합니다.
     fn toggle_task(
         &mut self,
         event: &TaskToggleEvent,
@@ -168,6 +187,7 @@ impl StickyNoteView {
         });
     }
 
+    /// 미리보기로 전환하기 전에 편집 내용을 저장하고 입력 포커스를 이동합니다.
     fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if !self.preview_mode && !self.flush_editor(cx) {
             return;
@@ -198,7 +218,7 @@ impl StickyNoteView {
                         let palette = sticky_theme(color);
                         div()
                             .id(color.as_str())
-                            .size(px(20.))
+                            .size(px(20.0))
                             .rounded_full()
                             .flex()
                             .items_center()
@@ -232,7 +252,7 @@ impl StickyNoteView {
         };
         let trigger = button("color", false).compact().tooltip("메모 색상").child(
             div()
-                .size(px(12.))
+                .size(px(12.0))
                 .rounded_full()
                 .bg(theme.swatch)
                 .border_1()
@@ -324,7 +344,7 @@ impl Render for StickyNoteView {
                 Textarea::new(&self.editor)
                     .appearance(false)
                     .bordered(false)
-                    .h(relative(1.))
+                    .h(relative(1.0))
                     .text_color(theme.text),
             )
             .into_any_element()

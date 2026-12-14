@@ -100,7 +100,7 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 
 ```sh
 mise run fix    # TOML·Rust 포맷 + Clippy 자동 수정
-mise run check  # 포맷 → 철자 → Clippy(-D warnings) → cargo-deny → cargo-nextest
+mise run check  # 포맷 → 철자 → Clippy(-D warnings) → rustdoc(-D warnings) → cargo-deny → cargo-nextest
 mise run test   # 전체 테스트만 빠르게 실행
 mise run dev    # GPUI 데스크톱 앱 실행
 ```
