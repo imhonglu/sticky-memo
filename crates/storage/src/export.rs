@@ -1,7 +1,8 @@
 use std::{
-    fs,
+    fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -26,6 +27,9 @@ pub fn export_note_markdown(note: &Note) -> String {
 
 /// 삭제되지 않은 메모를 기존 파일과 이름이 겹치지 않게 저장하고 파일 경로를 반환합니다.
 ///
+/// 첫 오류에서 중단하며 이미 내보낸 파일은 유지합니다.
+/// 하드 링크를 지원하지 않는 파일 시스템에서는 쓰는 중인 파일이 보일 수 있습니다.
+///
 /// # Errors
 ///
 /// 디렉터리나 파일을 만들거나 파일에 쓰지 못하면 [`StorageError`]를 반환합니다.
@@ -33,26 +37,22 @@ pub fn export_notes_to_dir(notes: &[Note], dir: &Path) -> Result<Vec<PathBuf>, S
     fs::create_dir_all(dir)?;
     let mut paths = Vec::new();
     for note in notes.iter().filter(|note| !note.is_deleted()) {
-        let title = note
-            .title()
-            .replace(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c), "_");
-        let title = title.trim_end_matches([' ', '.']);
-        let title = if title.is_empty() { "메모" } else { title };
-        let stem = format!("{}-{title}", &note.id.to_string()[..8]);
-        // UUID v7의 시간 접두사와 제목이 모두 같아도 기존 파일을 보존합니다.
-        let mut path = dir.join(format!("{stem}.md"));
-        let mut index = 1;
-        loop {
-            match fs::File::create_new(&path) {
-                Ok(mut file) => {
-                    file.write_all(export_note_markdown(note).as_bytes())?;
-                    paths.push(path);
+        let markdown = export_note_markdown(note);
+        let temp = write_temp(dir, markdown.as_bytes())?;
+        for suffix in 1..=u32::MAX {
+            let candidate = dir.join(build_export_filename(note, suffix));
+            let result = match fs::hard_link(&temp.0, &candidate) {
+                Err(err) if err.kind() == io::ErrorKind::Unsupported => {
+                    write_fallback(&candidate, |file| file.write_all(markdown.as_bytes()))
+                }
+                result => result,
+            };
+            match result {
+                Ok(()) => {
+                    paths.push(candidate);
                     break;
                 }
-                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                    index += 1;
-                    path = dir.join(format!("{stem}-{index}.md"));
-                }
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists && suffix < u32::MAX => {}
                 Err(err) => return Err(err.into()),
             }
         }
@@ -60,11 +60,118 @@ pub fn export_notes_to_dir(notes: &[Note], dir: &Path) -> Result<Vec<PathBuf>, S
     Ok(paths)
 }
 
+fn build_export_filename(note: &Note, suffix: u32) -> String {
+    let title = note
+        .title()
+        .replace(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c), "_");
+    let title = title.trim_end_matches([' ', '.']);
+    let title = if title.is_empty() { "메모" } else { title };
+    // ID 접두사로 Windows 예약 장치 이름과의 충돌을 방지합니다.
+    let id = &note.id.to_string()[..8];
+    if suffix > 1 {
+        format!("{id}-{title}-{suffix}.md")
+    } else {
+        format!("{id}-{title}.md")
+    }
+}
+
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn write_temp(dir: &Path, bytes: &[u8]) -> io::Result<TempFile> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    loop {
+        let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!(".sticky-memo-export-{pid}-{seq}.tmp"));
+        match File::create_new(&path) {
+            Ok(file) => {
+                let temp = TempFile(path);
+                write_and_sync(file, |file| file.write_all(bytes))?;
+                return Ok(temp);
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn write_and_sync(
+    mut file: File,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    write(&mut file)?;
+    file.sync_all()
+}
+
+fn write_fallback(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let file = File::create_new(path)?;
+    if let Err(err) = write_and_sync(file, write) {
+        fs::remove_file(path)?;
+        return Err(err);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use sticky_memo_domain::StickyColor;
 
     use super::*;
+
+    #[test]
+    fn filenames_are_single_safe_components() {
+        let mut note = Note::new("", StickyColor::Sky, OffsetDateTime::UNIX_EPOCH);
+        note.id = "01234567-0000-7000-8000-000000000001".parse().unwrap();
+        for title in ["CON", "NUL", "AUX", "PRN", "COM1", "LPT1"] {
+            note.body = title.into();
+            assert_eq!(
+                build_export_filename(&note, 1),
+                format!("01234567-{title}.md")
+            );
+        }
+        for (title, slug) in [
+            ("..", "메모"),
+            ("../", ".._"),
+            ("..\\", ".._"),
+            ("   ", "제목 없는 메모"),
+            (" . . ", "메모"),
+            ("a\0b\u{1}c", "a_b_c"),
+        ] {
+            note.body = title.into();
+            assert_eq!(
+                build_export_filename(&note, 1),
+                format!("01234567-{slug}.md")
+            );
+        }
+        for ch in ["한", "😀"] {
+            note.body = ch.repeat(49);
+            assert_eq!(
+                build_export_filename(&note, 1),
+                format!("01234567-{}.md", ch.repeat(48))
+            );
+        }
+    }
+
+    #[test]
+    fn failed_fallback_removes_only_its_own_partial_file() {
+        let dir = crate::TestTempDir::new();
+        let path = dir.path().join("note.md");
+        let result = write_fallback(&path, |file| {
+            file.write_all(b"partial")?;
+            Err(io::Error::other("write failed"))
+        });
+        assert!(result.is_err());
+        assert!(!path.try_exists().unwrap());
+        fs::write(&path, "original").unwrap();
+        assert!(write_fallback(&path, |_| Ok(())).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "original");
+    }
 
     #[test]
     fn exports_active_notes_without_overwriting_matching_titles() {
@@ -76,10 +183,13 @@ mod tests {
         second.id = "01234567-0000-7000-8000-000000000002".parse().unwrap();
         let mut deleted = Note::new("", StickyColor::Sky, now);
         deleted.deleted_at = Some(now);
-        let paths = export_notes_to_dir(&[first, second, deleted], dir.path()).unwrap();
-        assert_eq!(paths.len(), 2);
+        let third = second.clone();
+        let paths = export_notes_to_dir(&[first, second, third, deleted], dir.path()).unwrap();
+        assert_eq!(paths.len(), 3);
         assert_eq!(paths[0], dir.path().join("01234567-계획_일정__.md"));
-        assert_ne!(paths[0], paths[1]);
+        assert_eq!(paths[1], dir.path().join("01234567-계획_일정__-2.md"));
+        assert_eq!(paths[2], dir.path().join("01234567-계획_일정__-3.md"));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
         assert_eq!(
             fs::read_to_string(&paths[0]).unwrap(),
             "---\nid: 01234567-0000-7000-8000-000000000001\ncolor: rose\nalways_on_top: false\ncreated_at: 1970-01-01T00:00:00Z\nupdated_at: 1970-01-01T00:00:00Z\n---\n\n# 계획/일정:?\n본문"

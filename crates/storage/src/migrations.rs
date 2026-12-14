@@ -2,11 +2,25 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::StorageError;
 
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 1;
+
+/// 지원하는 스키마 버전까지 마이그레이션합니다.
+///
+/// # Errors
+///
+/// 지원하지 않는 버전이거나 SQL 실행에 실패하면 오류를 반환합니다.
 pub(crate) fn run_migrations(conn: &mut Connection) -> Result<(), StorageError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version == 0 {
-        tx.execute_batch(V1)?;
+    match version {
+        0 => tx.execute_batch(V1)?,
+        CURRENT_SCHEMA_VERSION => {}
+        found => {
+            return Err(StorageError::UnsupportedSchemaVersion {
+                found,
+                supported: CURRENT_SCHEMA_VERSION,
+            });
+        }
     }
     tx.commit()?;
     Ok(())
@@ -50,6 +64,33 @@ PRAGMA user_version = 1;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsupported_versions_preserve_version_schema_and_data() {
+        for version in [2_i64, -1] {
+            let mut conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch("CREATE TABLE existing(x); INSERT INTO existing VALUES (42);")
+                .unwrap();
+            conn.pragma_update(None, "user_version", version).unwrap();
+            assert!(matches!(
+                run_migrations(&mut conn),
+                Err(StorageError::UnsupportedSchemaVersion {
+                    found,
+                    supported: CURRENT_SCHEMA_VERSION
+                }) if found == version
+            ));
+            for (sql, expected) in [
+                ("PRAGMA user_version", version),
+                ("SELECT x FROM existing", 42),
+                ("SELECT count(*) FROM sqlite_schema", 1),
+            ] {
+                assert_eq!(
+                    conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(),
+                    expected
+                );
+            }
+        }
+    }
 
     #[test]
     fn rerunning_preserves_indexed_notes() {
