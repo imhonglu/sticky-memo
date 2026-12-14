@@ -7,27 +7,39 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   build-windows:
-    name: Build Windows Portable & Installer
+    name: Build Windows Portable ZIP
     runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v4
+      # 태그 변경으로 실행 코드가 바뀌지 않도록 외부 액션을 전체 커밋 SHA로 고정합니다.
+      # https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # 후속 단계에서 Git 인증이 필요하지 않으므로 자격 증명을 저장하지 않습니다.
+        # https://github.com/actions/checkout#usage
+        with:
+          persist-credentials: false
 
-      - uses: jdx/mise-action@v2
+      # mise.lock에 필요한 항목이 없으면 설치를 중단해 도구 버전 변경을 방지합니다.
+      # https://mise.jdx.dev/dev-tools/mise-lock.html
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           install_args: --locked
+        env:
+          MISE_LOCKED: "1"
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Build release binary
-        run: cargo build --release -p sticky-memo-app
+        # Cargo.lock과 다른 의존성으로 배포하는 일을 방지합니다.
+        # https://doc.rust-lang.org/cargo/commands/cargo-build.html#option-cargo-build---locked
+        run: cargo build --release --locked -p sticky-memo-app
 
       - name: Package portable zip
         shell: pwsh
@@ -37,12 +49,26 @@ jobs:
           Copy-Item "target/release/sticky-memo.exe" "$stage/sticky-memo.exe"
           New-Item -ItemType File -Force -Path "$stage/.portable" | Out-Null
           Copy-Item "README.md" "$stage/README.md"
-          Compress-Archive -Path "$stage/*" -DestinationPath "dist/sticky-memo-windows-x64-portable.zip" -Force
+          $zipPath = Join-Path $PWD "dist/sticky-memo-windows-x64-portable.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
 
-      # 설치형 인스톨러(.msi / NSIS .exe) 패키징은 packaging/ 스크립트 확정 후 활성화합니다.
-      # 참고: https://wixtoolset.org/docs/tools/wixexe/
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            foreach ($required in "sticky-memo.exe", ".portable", "README.md") {
+              if ($null -eq $archive.GetEntry($required)) {
+                throw "포터블 ZIP에 필수 파일이 없습니다. 누락 파일: $required"
+              }
+            }
+          } finally {
+            $archive.Dispose()
+          }
+
+      # ZIP이 없으면 배포 작업이 성공으로 처리되지 않도록 실패를 강제합니다.
+      # https://github.com/actions/upload-artifact#customization-if-no-files-are-found
       - name: Upload portable artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sticky-memo-windows-x64-portable
           path: dist/sticky-memo-windows-x64-portable.zip
+          if-no-files-found: error
