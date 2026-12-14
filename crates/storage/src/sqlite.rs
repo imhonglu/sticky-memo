@@ -5,7 +5,9 @@ use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
 use sticky_memo_domain::{Note, NoteFilter, NoteId, NotePatch, StickyColor, WindowBounds};
 
-use crate::{NoteRepository, StorageError, migrations::run_migrations};
+use crate::{
+    error::StorageError, migrations::run_migrations, repository::NoteRepository, sqlite_search,
+};
 
 /// `SQLite`에 메모를 저장하고 본문 검색을 지원합니다.
 pub struct SqliteNoteRepository {
@@ -63,36 +65,36 @@ impl SqliteNoteRepository {
         Ok(Self { conn })
     }
 
-    fn change_returning_note(
+    fn change_returning<T>(
         &self,
         sql: &str,
         id: NoteId,
         values: impl rusqlite::Params,
-    ) -> Result<Note, StorageError> {
+        read: impl FnOnce(&Row<'_>) -> Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
         // 저장소가 &self를 받으므로 트랜잭션 중첩 여부는 실행 시 검사합니다.
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let note = {
+        let changed = {
             let mut stmt = tx.prepare(sql)?;
             let mut rows = stmt.query(values)?;
-            let result = read_note(rows.next()?.ok_or(StorageError::NoteNotFound(id))?);
+            let Some(row) = rows.next()? else {
+                // 다른 연결이 상태를 바꾸기 전에 같은 트랜잭션에서 실패 원인을 구분합니다.
+                let exists = tx
+                    .prepare("SELECT 1 FROM notes WHERE id = ?")?
+                    .exists([id.to_string()])?;
+                return Err(if exists {
+                    StorageError::InvalidNoteState(id)
+                } else {
+                    StorageError::NoteNotFound(id)
+                });
+            };
+            let result = read(row);
             // 기본 키로 한 행만 변경하므로 다음 단계에서 문장 완료 오류를 확인합니다.
             rows.next()?;
             result?
         };
         tx.commit()?;
-        Ok(note)
-    }
-
-    fn require_change(
-        &self,
-        sql: &str,
-        id: NoteId,
-        values: impl rusqlite::Params,
-    ) -> Result<(), StorageError> {
-        if self.conn.execute(sql, values)? == 0 {
-            return Err(StorageError::NoteNotFound(id));
-        }
-        Ok(())
+        Ok(changed)
     }
 }
 
@@ -146,40 +148,7 @@ fn read_note(row: &Row<'_>) -> Result<Note, StorageError> {
 
 impl NoteRepository for SqliteNoteRepository {
     fn list(&self, filter: &NoteFilter) -> Result<Vec<Note>, StorageError> {
-        let search = filter.search.trim();
-        let mut sql = String::from("SELECT notes.* FROM notes WHERE 1");
-        let mut values = Vec::new();
-        if !filter.include_deleted {
-            sql.push_str(" AND deleted_at IS NULL");
-        }
-        if filter.only_open {
-            sql.push_str(" AND is_open = 1");
-        }
-        if let Some(color) = filter.color {
-            sql.push_str(" AND color = ?");
-            values.push(color.as_str().to_owned());
-        }
-        let use_fts = !search.contains('\0') && search.chars().count() >= 3;
-        let needle = search.to_lowercase();
-        if use_fts {
-            sql.push_str(" AND rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?)");
-            values.push(format!("\"{}\"", search.replace('"', "\"\"")));
-        }
-        sql.push_str(" ORDER BY updated_at DESC, id DESC");
-        let mut stmt = self.conn.prepare(&sql)?;
-        let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
-        let mut notes = Vec::new();
-        while let Some(row) = rows.next()? {
-            let note = read_note(row)?;
-            // NUL 경계를 가로지르는 FTS 후보도 원문과 대조합니다.
-            if needle.is_empty()
-                || (use_fts && !note.body.contains('\0'))
-                || note.body.to_lowercase().contains(&needle)
-            {
-                notes.push(note);
-            }
-        }
-        Ok(notes)
+        sqlite_search::list(&self.conn, filter, read_note)
     }
 
     fn get(&self, id: NoteId) -> Result<Option<Note>, StorageError> {
@@ -223,14 +192,14 @@ impl NoteRepository for SqliteNoteRepository {
         now: OffsetDateTime,
     ) -> Result<Note, StorageError> {
         let bounds = patch.bounds.map(WindowBounds::sanitized);
-        self.change_returning_note(
+        self.change_returning(
             "UPDATE notes SET
             body = coalesce(?1,body), color = coalesce(?2,color),
             always_on_top = coalesce(?3,always_on_top), is_open = coalesce(?4,is_open),
             pos_x = CASE WHEN ?5 THEN ?6 ELSE pos_x END,
             pos_y = CASE WHEN ?5 THEN ?7 ELSE pos_y END,
             width = coalesce(?8,width), height = coalesce(?9,height),
-            updated_at = ?10 WHERE id = ?11 RETURNING *",
+            updated_at = ?10 WHERE id = ?11 AND deleted_at IS NULL RETURNING *",
             id,
             params![
                 patch.body,
@@ -243,31 +212,41 @@ impl NoteRepository for SqliteNoteRepository {
                 bounds.map(|b| b.width),
                 bounds.map(|b| b.height),
                 timestamp(now)?,
-                id.to_string()
+                id.to_string(),
             ],
+            read_note,
         )
     }
 
     fn soft_delete(&self, id: NoteId, now: OffsetDateTime) -> Result<(), StorageError> {
-        self.require_change(
-            "UPDATE notes SET deleted_at = ?1, updated_at = ?1, is_open = 0 WHERE id = ?2",
+        self.change_returning(
+            "UPDATE notes SET deleted_at = ?1, updated_at = ?1, is_open = 0
+            WHERE id = ?2 AND deleted_at IS NULL RETURNING 1",
             id,
             params![timestamp(now)?, id.to_string()],
+            |_| Ok(()),
         )
     }
 
     fn restore(&self, id: NoteId, now: OffsetDateTime) -> Result<Note, StorageError> {
-        self.change_returning_note(
+        self.change_returning(
             "UPDATE notes SET
-            deleted_at = NULL, updated_at = ?, is_open = 1
-            WHERE id = ? RETURNING *",
+            deleted_at = NULL, updated_at = ?1, is_open = 1
+            WHERE id = ?2 AND deleted_at IS NOT NULL RETURNING *",
             id,
             params![timestamp(now)?, id.to_string()],
+            read_note,
         )
     }
 
     fn purge(&self, id: NoteId) -> Result<(), StorageError> {
-        self.require_change("DELETE FROM notes WHERE id = ?", id, [id.to_string()])
+        let removed = self
+            .conn
+            .execute("DELETE FROM notes WHERE id = ?", [id.to_string()])?;
+        if removed == 0 {
+            return Err(StorageError::NoteNotFound(id));
+        }
+        Ok(())
     }
 }
 
@@ -287,7 +266,7 @@ mod tests {
 
     #[test]
     fn file_database_uses_wal_and_persists_notes() {
-        let dir = crate::TestTempDir::new();
+        let dir = crate::test_temp_dir::TestTempDir::new();
         let path = dir.path().join("data/sticky-memo.sqlite");
         let repo = SqliteNoteRepository::open(&path).unwrap();
         let mode: String = repo
@@ -380,6 +359,57 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn update_cannot_reopen_a_deleted_note() {
+        let repo = SqliteNoteRepository::open_in_memory().unwrap();
+        let note = Note::new("원본", StickyColor::Mint, NOW);
+        repo.create(&note).unwrap();
+        repo.soft_delete(note.id, NOW).unwrap();
+        let patch = NotePatch {
+            body: Some("수정".into()),
+            is_open: Some(true),
+            ..NotePatch::default()
+        };
+        let later = NOW + time::Duration::seconds(1);
+        assert!(matches!(
+            repo.update(note.id, &patch, later),
+            Err(StorageError::InvalidNoteState(id)) if id == note.id
+        ));
+        let saved = repo.get(note.id).unwrap().unwrap();
+        assert_eq!(saved.deleted_at, Some(NOW));
+        assert!(!saved.is_open);
+        assert_eq!(saved.body, note.body);
+        assert_eq!(saved.updated_at, NOW);
+    }
+
+    #[test]
+    fn repeated_soft_delete_preserves_the_original_deletion_time() {
+        let repo = SqliteNoteRepository::open_in_memory().unwrap();
+        let note = Note::new("원본", StickyColor::Mint, NOW);
+        repo.create(&note).unwrap();
+        repo.soft_delete(note.id, NOW).unwrap();
+        let later = NOW + time::Duration::seconds(1);
+        assert!(matches!(
+            repo.soft_delete(note.id, later),
+            Err(StorageError::InvalidNoteState(id)) if id == note.id
+        ));
+        assert_eq!(repo.get(note.id).unwrap().unwrap().deleted_at, Some(NOW));
+    }
+
+    #[test]
+    fn restore_cannot_reopen_a_closed_active_note() {
+        let repo = SqliteNoteRepository::open_in_memory().unwrap();
+        let mut note = Note::new("원본", StickyColor::Mint, NOW);
+        note.is_open = false;
+        repo.create(&note).unwrap();
+        let later = NOW + time::Duration::seconds(1);
+        assert!(matches!(
+            repo.restore(note.id, later),
+            Err(StorageError::InvalidNoteState(id)) if id == note.id
+        ));
+        assert_eq!(repo.get(note.id).unwrap(), Some(note));
     }
 
     #[test]
@@ -524,6 +554,22 @@ mod tests {
         repo.create(&note).unwrap();
         for query in ["ä", "äb", "äbc"] {
             assert_eq!(search(&repo, query).as_slice(), std::slice::from_ref(&note));
+        }
+    }
+
+    #[test]
+    fn unicode_lowercase_matching_is_consistent_with_and_without_nul() {
+        for prefix in ["", "앞\0"] {
+            let repo = SqliteNoteRepository::open_in_memory().unwrap();
+            let note = Note::new(format!("{prefix}ſun İST"), StickyColor::Mint, NOW);
+            repo.create(&note).unwrap();
+            // FTS5는 긴 s(ſ)를 s와 동일하게 처리하지만 소문자 변환은 둘을 구별합니다.
+            for query in ["su", "sun"] {
+                assert_eq!(search(&repo, query), Vec::<Note>::new());
+            }
+            for query in ["ſu", "ſun", "i\u{307}", "i\u{307}st", "İST"] {
+                assert_eq!(search(&repo, query).as_slice(), std::slice::from_ref(&note));
+            }
         }
     }
 
