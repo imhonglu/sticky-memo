@@ -6,13 +6,15 @@
 mod app_state;
 mod assets;
 mod hub_view;
+mod relative_time;
+mod shortcuts;
 mod sticky_view;
 mod theme;
 
 use std::{env, time::Duration};
 
 use anyhow::{Context as _, Result};
-use gpui_kit::{AppContext as _, KeyBinding, QuitMode};
+use gpui_kit::{AppContext as _, QuitMode};
 use time::UtcOffset;
 use tracing_subscriber::EnvFilter;
 
@@ -22,20 +24,7 @@ use sticky_memo_platform::{
 use sticky_memo_storage::{SqliteNoteRepository, resolve_data_paths};
 
 use crate::app_state::AppStore;
-
-gpui_kit::actions!(
-    sticky_memo,
-    [NewStickyNote, TogglePreview, ToggleAlwaysOnTop, FocusSearch]
-);
-
-fn shortcuts() -> [(&'static str, Box<dyn gpui_kit::Action>); 4] {
-    [
-        ("secondary-n", Box::new(NewStickyNote)),
-        ("secondary-e", Box::new(TogglePreview)),
-        ("secondary-p", Box::new(ToggleAlwaysOnTop)),
-        ("secondary-f", Box::new(FocusSearch)),
-    ]
-}
+pub(crate) use shortcuts::{FocusSearch, NewStickyNote, ToggleAlwaysOnTop, TogglePreview};
 
 fn main() -> Result<()> {
     let local_offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
@@ -69,16 +58,7 @@ fn run(local_offset: UtcOffset) -> Result<()> {
         .with_assets(assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            // secondary는 호스트 OS 정보가 필요한 별칭이므로 KeyBinding::load로 해석합니다.
-            let bindings = shortcuts()
-                .into_iter()
-                .filter_map(|(key, action)| {
-                    KeyBinding::load(key, action, None, false, None, cx)
-                        .inspect_err(|error| tracing::error!(key, ?error, "단축키 등록 실패"))
-                        .ok()
-                })
-                .collect::<Vec<_>>();
-            cx.bind_keys(bindings);
+            cx.bind_keys(shortcuts::key_bindings());
             let bridge = DesktopBridge::try_start(HotkeyConfig::default());
             // 마지막 창을 닫은 뒤에도 트레이에서 목록을 다시 열 수 있도록 앱을 유지합니다.
             if bridge.is_tray_active() {
@@ -127,20 +107,4 @@ fn run(local_offset: UtcOffset) -> Result<()> {
             .detach();
         });
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use gpui_kit::{Keystroke, OperatingSystem};
-
-    #[test]
-    fn shortcuts_use_command_on_mac_and_control_on_windows() {
-        for (key, _) in super::shortcuts() {
-            let mac = Keystroke::parse_with_os(key, OperatingSystem::Mac).unwrap();
-            let windows = Keystroke::parse_with_os(key, OperatingSystem::Windows).unwrap();
-            assert!(mac.modifiers.platform && !mac.modifiers.control);
-            assert!(windows.modifiers.control && !windows.modifiers.platform);
-            assert_eq!(mac.key, windows.key);
-        }
-    }
 }

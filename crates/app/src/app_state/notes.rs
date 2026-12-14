@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 use sticky_memo_domain::{Note, NoteFilter, NoteId, NotePatch, StickyColor, WindowBounds};
 use sticky_memo_storage::{NoteRepository, StorageError};
 
-use super::shortcut_label;
+use crate::shortcuts::LocalShortcut;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CatalogLoadState {
@@ -181,8 +181,8 @@ impl<R: NoteRepository> NoteCatalog<R> {
 fn welcome_markdown() -> String {
     format!(
         "# Sticky Memo\n\n- [ ] 새 메모 ({})\n- [ ] 미리보기 ({})에서 체크박스 클릭\n- [x] 자동 저장 켜짐",
-        shortcut_label('N'),
-        shortcut_label('E')
+        LocalShortcut::NewNote.label(),
+        LocalShortcut::TogglePreview.label()
     )
 }
 
@@ -437,8 +437,8 @@ mod tests {
         let note = &catalog.all()[0];
         let id = note.id;
         assert!(note.is_open);
-        assert!(note.body.contains(&shortcut_label('N')));
-        assert!(note.body.contains(&shortcut_label('E')));
+        assert!(note.body.contains(&LocalShortcut::NewNote.label()));
+        assert!(note.body.contains(&LocalShortcut::TogglePreview.label()));
         assert!(note.body.contains("자동 저장 켜짐"));
         assert_eq!(note.checklist_stats().completed, 1);
         assert!(!catalog.seed_welcome()?);

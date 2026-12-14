@@ -10,50 +10,24 @@ use gpui_kit::{
     Context, Entity, FocusHandle, FontWeight, IntoElement, Render, SharedString, Subscription,
     Window, assets::IconName, div, prelude::*, px,
 };
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
 
 use sticky_memo_domain::{Note, StickyColor};
 use sticky_memo_storage::StorageMode;
 
 use crate::{
     FocusSearch, NewStickyNote,
-    app_state::{AppStore, shortcut_label},
+    app_state::AppStore,
+    relative_time::{format_relative_time, local_now},
+    shortcuts::LocalShortcut,
     theme::{hub_danger, hub_danger_button, open_indicator, sticky_theme},
 };
-
-/// 현재 시각의 시간대를 기준으로 수정 시각을 상대 시간이나 날짜로 표시합니다.
-fn format_relative_time(updated_at: OffsetDateTime, now: OffsetDateTime) -> String {
-    let elapsed = now - updated_at;
-    if elapsed.is_negative() {
-        return "방금 전".into();
-    }
-    let date = updated_at.to_offset(now.offset()).date();
-    if date == now.date() {
-        if elapsed.whole_minutes() == 0 {
-            "방금 전".into()
-        } else if elapsed.whole_hours() == 0 {
-            format!("{}분 전", elapsed.whole_minutes())
-        } else {
-            format!("{}시간 전", elapsed.whole_hours())
-        }
-    } else if Some(date) == now.date().previous_day() {
-        "어제".into()
-    } else if date.year() == now.year() {
-        format!("{}월 {}일", u8::from(date.month()), date.day())
-    } else {
-        format!(
-            "{}.{:02}.{:02}",
-            date.year(),
-            u8::from(date.month()),
-            date.day()
-        )
-    }
-}
 
 /// 메모 검색과 색상 필터를 제공하고 목록을 표시합니다.
 pub(crate) struct NoteHubView {
     store: Entity<AppStore>,
     focus: FocusHandle,
+    local_offset: UtcOffset,
     search_input: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
     _clock: gpui_kit::Task<()>,
@@ -103,6 +77,7 @@ impl NoteHubView {
         focus.focus(window, cx);
         Self {
             focus,
+            local_offset: store.read(cx).now_local().offset(),
             store,
             search_input,
             _subscriptions: vec![search, changes],
@@ -122,7 +97,7 @@ impl NoteHubView {
             .small()
             .primary()
             .icon(IconName::Plus)
-            .tooltip(format!("새 메모 ({})", shortcut_label('N')))
+            .tooltip(format!("새 메모 ({})", LocalShortcut::NewNote.label()))
             .on_click(cx.listener(|this, _, _, cx| this.new_note(cx)))
     }
 
@@ -256,7 +231,21 @@ impl NoteHubView {
             )
     }
 
-    fn error_banner(error: &'static str, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+    fn reload_button(id: &'static str, cx: &Context<'_, Self>) -> Button {
+        Button::new(id)
+            .xsmall()
+            .ghost()
+            .label("다시 불러오기")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.store.update(cx, AppStore::reload_notes);
+            }))
+    }
+
+    fn error_banner(
+        error: &'static str,
+        load_failed: bool,
+        cx: &Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
         let danger = hub_danger(cx.theme().is_dark());
         div()
             .px_3()
@@ -268,6 +257,9 @@ impl NoteHubView {
             .items_center()
             .gap_1()
             .child(div().flex_1().child(error))
+            .when(load_failed, |banner| {
+                banner.child(Self::reload_button("reload-notes", cx))
+            })
             .child(
                 Button::new("dismiss-error")
                     .xsmall()
@@ -393,32 +385,34 @@ impl Render for NoteHubView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let store = self.store.read(cx);
         let filtered = store.filter().color.is_some() || !store.filter().search.is_empty();
-        let now = store.now_local();
+        let load_failed = store.is_load_failed();
+        let now = local_now(self.local_offset);
         let list = div()
             .id("notes")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .when(store.notes().is_empty(), |list| {
-                list.child(
-                    div()
-                        .size_full()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap_2()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(if filtered {
-                            "조건에 맞는 메모가 없습니다."
-                        } else {
-                            "아직 메모가 없습니다."
-                        })
-                        .when(!filtered, |empty| {
-                            empty.child(Self::new_button("first-note", cx).label("새 메모"))
-                        }),
-                )
+                let empty = div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground);
+                list.child(if load_failed {
+                    empty
+                        .child("메모 목록을 불러오지 못했습니다.")
+                        .child(Self::reload_button("reload-empty-notes", cx))
+                } else if filtered {
+                    empty.child("조건에 맞는 메모가 없습니다.")
+                } else {
+                    empty
+                        .child("아직 메모가 없습니다.")
+                        .child(Self::new_button("first-note", cx).label("새 메모"))
+                })
             })
             .children(store.notes().iter().map(|note| {
                 Self::card(
@@ -456,8 +450,8 @@ impl Render for NoteHubView {
                         div()
                             .id("search")
                             .tooltip(|window, cx| {
-                                Tooltip::new(format!("메모 검색 ({})", shortcut_label('F')))
-                                    .build(window, cx)
+                                let shortcut = LocalShortcut::FocusSearch.label();
+                                Tooltip::new(format!("메모 검색 ({shortcut})")).build(window, cx)
                             })
                             .child(
                                 Input::new(&self.search_input)
@@ -474,57 +468,7 @@ impl Render for NoteHubView {
                     .child(list),
             )
             .when_some(store.last_error(), |root, error| {
-                root.child(Self::error_banner(error, cx))
+                root.child(Self::error_banner(error, load_failed, cx))
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use time::{Date, Duration, Month, UtcOffset};
-
-    use super::*;
-
-    #[test]
-    fn relative_time_uses_calendar_days_and_handles_clock_skew() {
-        let now = Date::from_calendar_date(2026, Month::January, 4)
-            .unwrap()
-            .with_hms(12, 0, 0)
-            .unwrap()
-            .assume_utc();
-        for (age, expected) in [
-            (Duration::hours(-1), "방금 전"),
-            (Duration::seconds(59), "방금 전"),
-            (Duration::minutes(1), "1분 전"),
-            (Duration::hours(2), "2시간 전"),
-            (Duration::hours(13), "어제"),
-            (Duration::days(2), "1월 2일"),
-            (Duration::days(365), "2025.01.04"),
-        ] {
-            assert_eq!(format_relative_time(now - age, now), expected);
-        }
-    }
-
-    #[test]
-    fn relative_time_uses_korean_midnight_even_at_new_year() {
-        let korea = UtcOffset::from_hms(9, 0, 0).unwrap();
-        for (month, day) in [(Month::July, 4), (Month::January, 1)] {
-            let now = Date::from_calendar_date(2026, month, day)
-                .unwrap()
-                .with_hms(0, 10, 0)
-                .unwrap()
-                .assume_offset(korea);
-            let updated = (now - Duration::minutes(20)).to_offset(UtcOffset::UTC);
-            assert_eq!(format_relative_time(updated, now), "어제");
-            let expected = if month == Month::January {
-                "2025.12.30"
-            } else {
-                "7월 2일"
-            };
-            assert_eq!(
-                format_relative_time(updated - Duration::days(1), now),
-                expected
-            );
-        }
     }
 }
