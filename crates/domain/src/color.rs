@@ -59,54 +59,58 @@ impl StickyColor {
         }
     }
 
+    pub const fn is_dark(self) -> bool {
+        matches!(self, Self::Graphite)
+    }
+
     pub const fn palette(self) -> StickyPalette {
         match self {
             Self::Yellow => StickyPalette {
-                background: 0xFE_F3_C7,
-                header: 0xFD_E6_8A,
-                border: 0xE5_BD_52,
-                text: 0x42_20_06,
-                muted_text: 0x78_53_19,
-                swatch: 0xFA_CC_15,
+                background: 0xFF_F7_D1,
+                header: 0xFF_F0_B3,
+                border: 0xEB_DA_8E,
+                text: 0x2B_23_0A,
+                muted_text: 0x76_65_32_u32,
+                swatch: 0xF3_C9_4E,
             },
             Self::Mint => StickyPalette {
-                background: 0xD1_FA_E5,
-                header: 0xA7_F3_D0,
-                border: 0x6E_D7_B1,
-                text: 0x02_2C_22,
-                muted_text: 0x11_61_49,
-                swatch: 0x34_D3_99,
+                background: 0xE6_F8_E8,
+                header: 0xD2_F1_D6,
+                border: 0xB3_DF_B9,
+                text: 0x10_2A_18,
+                muted_text: 0x3D_6B_4A,
+                swatch: 0x5E_C5_76,
             },
             Self::Sky => StickyPalette {
-                background: 0xE0_F2_FE,
-                header: 0xBA_E6_FD,
-                border: 0x7D_D3_FC,
-                text: 0x08_2F_49,
-                muted_text: 0x07_59_85,
-                swatch: 0x38_BD_F8,
+                background: 0xE5_F3_FF,
+                header: 0xCF_E8_FF,
+                border: 0xAE_D4_F5,
+                text: 0x0F_26_3A,
+                muted_text: 0x3D_64_85,
+                swatch: 0x5B_AE_F5,
             },
             Self::Lavender => StickyPalette {
-                background: 0xED_E9_FE,
-                header: 0xDD_D6_FE,
-                border: 0xC4_B5_FD,
-                text: 0x2E_10_65,
-                muted_text: 0x5B_43_8A,
-                swatch: 0xA7_8B_FA,
+                background: 0xF2_EA_FF,
+                header: 0xE5_D6_FF,
+                border: 0xCE_BA_F2,
+                text: 0x25_16_42,
+                muted_text: 0x5F_4B_85,
+                swatch: 0xA6_85_F5,
             },
             Self::Rose => StickyPalette {
-                background: 0xFF_E4_E6,
-                header: 0xFE_CD_D3,
-                border: 0xFD_A4_AF,
-                text: 0x4C_05_19,
-                muted_text: 0x92_33_49,
-                swatch: 0xFB_71_85,
+                background: 0xFD_E8_EF,
+                header: 0xFA_D4_E1,
+                border: 0xEB_B5_C8,
+                text: 0x3A_12_21,
+                muted_text: 0x80_45_5B,
+                swatch: 0xF0_78_A3,
             },
             Self::Graphite => StickyPalette {
-                background: 0x27_27_2A,
-                header: 0x3F_3F_46,
-                border: 0x52_52_5B,
-                text: 0xFA_FA_FA,
-                muted_text: 0xD4_D4_D8,
+                background: 0x2C_2C_2E,
+                header: 0x24_24_26,
+                border: 0x3E_3E_42,
+                text: 0xF4_F4_F5,
+                muted_text: 0xA1_A1_AA,
                 swatch: 0x52_52_5B,
             },
         }
@@ -135,6 +139,13 @@ mod tests {
             assert_eq!(color.as_str().parse(), Ok(color));
             let palette = color.palette();
             assert_ne!(palette.text, palette.background);
+        }
+    }
+
+    #[test]
+    fn only_graphite_is_dark() {
+        for color in StickyColor::ALL {
+            assert_eq!(color.is_dark(), color == StickyColor::Graphite, "{color:?}");
         }
     }
 
