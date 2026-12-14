@@ -1,6 +1,7 @@
 # Rust · GPUI 개발 컨벤션 가이드
 
 Rust를 처음 접하는 개발자(특히 TypeScript/JavaScript 경험자)가 `sticky-memo` 저장소의 규칙과 idioms를 빠르게 이해하고 일관되게 코드를 작성하기 위한 가이드입니다.
+에이전트가 Rust 구현·리팩터링 시 따라야 할 실행 규약 정본은 [`.agents/skills/rust/SKILL.md`](../.agents/skills/rust/SKILL.md)이며, 본 문서는 공식 [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)와 [Microsoft Pragmatic Rust Guidelines](https://microsoft.github.io/rust-guidelines/)의 핵심을 저장소 맥락으로 풀어 설명합니다.
 
 ## 1. TypeScript에서 Rust로 넘어올 때 핵심 대응표
 
@@ -54,13 +55,18 @@ sticky-memo-app (GPUI UI · 바이너리)
 - 루트 `Cargo.toml`의 `[workspace.lints]`를 모든 멤버 크레이트가 `[lints] workspace = true`로 상속합니다.
 - 경고를 숨겨야 하는 정당한 사유가 있을 때는 `#[allow(...)]` 대신 **`#[expect(..., reason = "구체적 이유")]`**를 사용합니다. 원인이 사라져 더 이상 경고가 발생하지 않으면 컴파일러가 불필요한 `#[expect]`를 알려 주어 죽은 예외가 쌓이지 않습니다.
 
-## 5. 파일·모듈·네이밍 규칙
+## 5. 파일·모듈·네이밍·문서 주석 일관성 규칙
 
 - **크레이트 디렉터리**: `crates/domain` (패키지명 `sticky-memo-domain`, Rust import `sticky_memo_domain`)
 - **Rust 파일·모듈명**: 언어 표준에 따라 `snake_case`를 사용합니다 (`app_state.rs`, `hub_view.rs`).
-- **문서·설정 디렉터리**: 저장소 일반 관례에 따라 `kebab-case`를 사용합니다 (`README.md`, `AGENTS.md` 제외).
+- **문서·설정 디렉터리**: 저장소 일반 관례에 따라 `kebab-case`를 사용합니다 (`README.md`, `AGENTS.md`, `SKILL.md` 제외).
 - **모듈 선언 방식**: Rust 2018/2024 현대 스타일인 `<name>.rs` + `<name>/...` 구조를 우선하며 불필요한 `mod.rs` 중첩을 피합니다.
 - **타입·함수 공개 범위**: 외부 크레이트에 노출할 계약만 `pub`으로 두고, 크레이트 내부 공유는 `pub(crate)`, 파일 내부 도우미는 비공개(기본)로 유지합니다.
+- **공개 타입 기본 트레이트 (`C-DEBUG`·`C-COMMON-TRAITS`)**: 모든 공개 타입은 `Debug`를 구현합니다(외부 핸들 등으로 파생이 불가능하면 수동 `fmt::Debug` 구현). 값 모델은 `Clone`·`PartialEq`·`Eq`·`Default` 등을 선제 구현합니다.
+- **변환·게터 명명 (`C-CONV`·`C-GETTER`)**: 무비용 대여는 `as_*`, 할당 변환은 `to_*`, 소유권 이동은 `into_*`를 쓰며, 일반 속성 게터에는 `get_` 접두어를 붙이지 않습니다.
+- **`use` 정렬과 메서드 공백**: `use` 블록은 `std` → 외부 크레이트 → 워크스페이스 크레이트 → `crate::`/`super::` 순으로 그룹화하고, `impl` 블록 내 메서드 선언 사이에는 빈 줄 1줄을 유지합니다.
+- **`rustdoc`과 주석 문체**: 크레이트 루트(`src/lib.rs`)에는 `//!` 역할 요약을, 공개 타입·트레이트·함수에는 `///` 한 문장 요약을 남깁니다. 저장소 전체 주석 문체는 `~합니다.` 합쇼체로 통일하며 `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`로 깨진 링크를 차단합니다.
+- **테스트 임시 자원 정리**: 파일·디렉터리를 생성하는 테스트는 실패 시에도 잔여물이 남지 않도록 `Drop` 가드(RAII)로 자동 정리합니다.
 
 ## 6. GPUI(`gpui-kit`) 상태 관리 멘탈 모델
 

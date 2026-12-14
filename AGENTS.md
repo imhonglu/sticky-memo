@@ -43,12 +43,17 @@ sticky-memo-app (crates/app)         GPUI(gpui-kit) 멀티 윈도우 UI·상태 
 
 상세 설계는 [docs/architecture.md](docs/architecture.md), Rust 입문자 기준 작성 규칙은 [docs/conventions.md](docs/conventions.md), Windows 패키징은 [packaging/README.md](packaging/README.md)에 둡니다.
 
+## 스킬 소유권
+
+- 저장소 전용 스킬 정본은 `.agents/skills/`에 두고, Claude Code용 상대 심볼릭 링크만 `.claude/skills/`에 유지합니다.
+- Rust 코드 구현·리팩터링·컨벤션 정비 단계에 들어가기 전과 컨텍스트 압축 후 재개 시 `.agents/skills/rust/SKILL.md`를 읽고 따릅니다.
+
 ## 작성·안전 규칙
 
 - **오류 처리**: 라이브러리 크레이트(`domain`, `storage`, `platform`)는 `thiserror`로 구조화된 오류 열거형을 노출하고, 앱 경계(`app`)만 `anyhow::Result`를 사용합니다.
 - **패닉 금지**: 프로덕션 코드에서 `unwrap()`, `expect()`, `panic!()`, `dbg!()`를 금지합니다([Cargo.toml](Cargo.toml)의 `[workspace.lints.clippy]`). 테스트 코드만 [clippy.toml](clippy.toml)로 예외 허용합니다.
 - **`unsafe` 경계**: `domain`·`storage`·`app`은 `#![forbid(unsafe_code)]`를 유지합니다. `platform`의 Win32 FFI 지점에만 `#[expect(unsafe_code, reason = "...")]`와 `// SAFETY:` 주석을 함께 기재해 허용합니다.
-- **린트 예외**: `#[allow(...)]` 대신 `#[expect(..., reason = "...")]`를 우선합니다.
+- **린트 예외·공개 계약**: `#[allow(...)]` 대신 `#[expect(..., reason = "...")]`를 우선합니다. 모든 공개 타입은 `Debug`를 구현하고(`C-DEBUG`), 공개 크레이트·타입·함수에 간결한 `rustdoc`과 일관된 주석 문체(`~합니다.`)를 유지합니다.
 - **macOS 개발 빌드**: Xcode 미설치 macOS에서도 빌드되도록 `crates/app/Cargo.toml`은 macOS 타깃에 `gpui-pre-platform`의 `runtime_shaders` 피처를 연결합니다.
 
 검사 설정 정본은 [Cargo.toml](Cargo.toml)·[rustfmt.toml](rustfmt.toml)·[clippy.toml](clippy.toml)·[deny.toml](deny.toml)·[taplo.toml](taplo.toml)·[typos.toml](typos.toml)·[lefthook.yml](lefthook.yml)입니다.
