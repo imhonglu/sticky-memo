@@ -1,51 +1,10 @@
-use std::{fmt, str::FromStr};
-
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use uuid::Uuid;
 
-use crate::{ChecklistStats, DomainError, StickyColor, WindowBounds, markdown};
-
-/// UUID로 메모를 식별합니다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct NoteId(Uuid);
-
-impl NoteId {
-    /// UUID v7을 사용해 새 메모 식별자를 생성합니다.
-    pub fn new() -> Self {
-        Self(Uuid::now_v7())
-    }
-
-    /// 메모 식별자의 UUID 참조를 반환합니다.
-    pub fn as_uuid(&self) -> &Uuid {
-        &self.0
-    }
-}
-
-impl Default for NoteId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl fmt::Display for NoteId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl FromStr for NoteId {
-    type Err = DomainError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Uuid::parse_str(value)
-            .map(Self)
-            .map_err(|source| DomainError::InvalidNoteId {
-                value: value.to_owned(),
-                source,
-            })
-    }
-}
+use crate::color::StickyColor;
+use crate::markdown::{self, ChecklistStats};
+use crate::note_id::NoteId;
+use crate::window::WindowBounds;
 
 /// 메모 본문과 창 상태, 생성·수정·삭제 시각을 보관합니다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -106,6 +65,21 @@ impl Note {
     pub fn is_deleted(&self) -> bool {
         self.deleted_at.is_some()
     }
+
+    /// 메모를 수정하거나 열 수 있는지 확인합니다.
+    pub fn can_edit(&self) -> bool {
+        !self.is_deleted()
+    }
+
+    /// 메모를 휴지통으로 이동할 수 있는지 확인합니다.
+    pub fn can_soft_delete(&self) -> bool {
+        !self.is_deleted()
+    }
+
+    /// 휴지통에 있는 메모를 복원할 수 있는지 확인합니다.
+    pub fn can_restore(&self) -> bool {
+        self.is_deleted()
+    }
 }
 
 /// 메모 목록을 조회할 때 적용할 조건을 지정합니다.
@@ -129,39 +103,35 @@ pub struct NotePatch {
 
 #[cfg(test)]
 mod tests {
-    use std::error::Error;
-
     use super::*;
 
     #[test]
-    fn generated_ids_round_trip_as_v7() {
-        let id = NoteId::new();
-        assert_eq!(id.as_uuid().get_version_num(), 7);
-        assert_eq!(id.to_string().parse(), Ok(id));
+    fn active_note_allows_edit_and_soft_delete_even_when_closed() {
+        let mut note = Note::new("", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
+        for is_open in [true, false] {
+            note.is_open = is_open;
+            assert!(note.can_edit());
+            assert!(note.can_soft_delete());
+            assert!(!note.can_restore());
+        }
     }
 
     #[test]
-    fn invalid_note_id_preserves_input_and_uuid_error() {
-        for value in ["", "잘못된 ID"] {
-            let error = value.parse::<NoteId>().unwrap_err();
-            let source = Uuid::parse_str(value).unwrap_err();
-            assert_eq!(
-                error.source().and_then(|e| e.downcast_ref::<uuid::Error>()),
-                Some(&source)
-            );
-            assert_eq!(
-                error,
-                DomainError::InvalidNoteId {
-                    value: value.to_owned(),
-                    source,
-                }
-            );
+    fn deleted_note_only_allows_restore_even_when_still_open() {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let mut note = Note::new("", StickyColor::Mint, now);
+        note.deleted_at = Some(now);
+        for is_open in [false, true] {
+            note.is_open = is_open;
+            assert!(!note.can_edit());
+            assert!(!note.can_soft_delete());
+            assert!(note.can_restore());
         }
     }
 
     #[test]
     fn with_id_is_deterministic() {
-        let id = NoteId(Uuid::nil());
+        let id = NoteId::new();
         let now = OffsetDateTime::UNIX_EPOCH;
         let note = Note::with_id(id, "본문", StickyColor::Mint, now);
         assert_eq!(note.id, id);
