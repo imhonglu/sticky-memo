@@ -1,11 +1,12 @@
-//! 데스크톱 이벤트와 운영체제별 창·프로세스 관리.
-pub mod autostart;
-pub mod desktop;
-pub mod error;
-pub mod instance;
-pub mod window;
+//! 데스크톱 이벤트와 운영체제별 창·프로세스를 관리합니다.
 
-pub use autostart::{AutoStartManager, OsAutoStart};
+mod autostart;
+mod desktop;
+mod error;
+mod instance;
+mod window;
+
+pub use autostart::{AutoStart, OsAutoStart};
 pub use desktop::{DesktopBridge, HotkeyConfig, PlatformEvent};
 pub use error::PlatformError;
 pub use instance::SingleInstanceGuard;

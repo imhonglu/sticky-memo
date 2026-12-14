@@ -1,4 +1,5 @@
 use raw_window_handle::HasWindowHandle;
+
 use sticky_memo_domain::MonitorRect;
 
 use crate::PlatformError;
@@ -11,6 +12,11 @@ const DEFAULT_WORK_AREA: MonitorRect = MonitorRect {
 };
 
 #[cfg(not(target_os = "windows"))]
+/// 개발 환경에서는 창 순서를 유지하고 요청을 로그에 기록합니다.
+///
+/// # Errors
+///
+/// Windows 이외의 환경에서는 항상 성공합니다.
 pub fn set_window_always_on_top(
     _handle: &impl HasWindowHandle,
     always_on_top: bool,
@@ -20,6 +26,11 @@ pub fn set_window_always_on_top(
 }
 
 #[cfg(target_os = "windows")]
+/// 창을 항상 위에 표시하도록 설정하거나 해제합니다.
+///
+/// # Errors
+///
+/// Win32 창 핸들을 얻지 못하거나 창 순서 변경에 실패하면 오류를 반환합니다.
 pub fn set_window_always_on_top(
     handle: &impl HasWindowHandle,
     always_on_top: bool,
@@ -45,7 +56,7 @@ pub fn set_window_always_on_top(
         HWND_NOTOPMOST
     };
     #[expect(unsafe_code, reason = "Win32 FFI: 창 순서 변경")]
-    // SAFETY: 호출 중 창 핸들의 대여를 유지하고 위치·크기 인자는 플래그로 무시한다.
+    // SAFETY: 호출 중 창 핸들의 대여를 유지하고 위치·크기 인자는 플래그로 무시합니다.
     let result = unsafe {
         SetWindowPos(
             hwnd,
@@ -60,6 +71,7 @@ pub fn set_window_always_on_top(
     result.map_err(|e| PlatformError::WindowControl(e.to_string()))
 }
 
+/// 활성 모니터의 작업 영역을 반환하며 조회 결과가 없거나 조회를 지원하지 않으면 기본 작업 영역 하나를 반환합니다.
 pub fn active_monitors() -> Vec<MonitorRect> {
     #[cfg(target_os = "windows")]
     {
@@ -84,7 +96,7 @@ fn work_areas() -> Vec<MonitorRect> {
         clippy::cast_precision_loss,
         reason = "실제 화면 픽셀 좌표는 f32 정밀도 범위 내에 있다"
     )]
-    // SAFETY: 아래 EnumDisplayMonitors 호출에서만 사용하며 data는 호출 중 유효하다.
+    // SAFETY: 아래 EnumDisplayMonitors 호출에서만 사용하며 data는 호출 중 유효합니다.
     unsafe extern "system" fn collect(
         monitor: HMONITOR,
         _: HDC,
@@ -95,12 +107,12 @@ fn work_areas() -> Vec<MonitorRect> {
             cbSize: u32::try_from(size_of::<MONITORINFO>()).unwrap_or_default(),
             ..MONITORINFO::default()
         };
-        // SAFETY: 열거 중인 모니터와 크기를 초기화한 출력 버퍼를 전달한다.
+        // SAFETY: 열거 중인 모니터와 크기를 초기화한 출력 버퍼를 전달합니다.
         let success = unsafe { GetMonitorInfoW(monitor, &raw mut info) };
         if success.as_bool() {
             let area = info.rcWork;
             if area.right > area.left && area.bottom > area.top {
-                // SAFETY: 동기 콜백 실행 중에는 이 콜백만 벡터에 접근한다.
+                // SAFETY: 동기 콜백 실행 중에는 이 콜백만 벡터에 접근합니다.
                 let screens = unsafe { &mut *(data.0 as *mut Vec<MonitorRect>) };
                 screens.push(MonitorRect {
                     x: area.left as f32,
@@ -116,7 +128,7 @@ fn work_areas() -> Vec<MonitorRect> {
     let mut screens = Vec::new();
     let data = LPARAM(&raw mut screens as isize);
     #[expect(unsafe_code, reason = "Win32 FFI: 모니터 열거")]
-    // SAFETY: screens는 동기 열거가 끝날 때까지 이동하거나 해제하지 않는다.
+    // SAFETY: screens는 동기 열거가 끝날 때까지 이동하거나 해제하지 않습니다.
     let _ = unsafe { EnumDisplayMonitors(None, None, Some(collect), data) };
     screens
 }

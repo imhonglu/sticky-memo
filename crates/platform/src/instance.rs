@@ -1,6 +1,8 @@
+use std::fmt;
+
 use crate::PlatformError;
 
-#[derive(Debug)]
+/// 가드가 살아 있는 동안 같은 앱의 중복 실행을 방지합니다.
 pub struct SingleInstanceGuard {
     #[cfg(target_os = "windows")]
     handle: windows::Win32::Foundation::HANDLE,
@@ -10,7 +12,20 @@ pub struct SingleInstanceGuard {
     file: std::fs::File,
 }
 
+impl fmt::Debug for SingleInstanceGuard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SingleInstanceGuard")
+            .finish_non_exhaustive()
+    }
+}
+
 impl SingleInstanceGuard {
+    /// 앱 ID의 영숫자와 `-`, `_`, `.` 이외 문자를 `_`로 치환한 이름으로 잠금을 획득합니다.
+    ///
+    /// # Errors
+    ///
+    /// 같은 이름의 잠금이 사용 중이면 [`PlatformError::AlreadyRunning`]을,
+    /// 운영체제의 잠금 처리에 실패하면 [`PlatformError::Io`]를 반환합니다.
     pub fn acquire(app_id: &str) -> Result<Self, PlatformError> {
         let id = app_id.replace(
             |c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '.'),
@@ -36,7 +51,7 @@ mod portable {
             if active.contains(id) {
                 return Err(PlatformError::AlreadyRunning);
             }
-            // 파일을 지우면 다른 프로세스가 같은 경로에 별도의 잠금 파일을 만들 수 있다.
+            // 파일을 지우면 다른 프로세스가 같은 경로에 별도의 잠금 파일을 만들 수 있습니다.
             let file = File::options()
                 .create(true)
                 .truncate(false)
@@ -76,7 +91,7 @@ mod win32 {
         pub(super) fn lock(id: &str) -> Result<Self, PlatformError> {
             let name = HSTRING::from(format!("Local\\{id}"));
             #[expect(unsafe_code, reason = "Win32 FFI: 이름 있는 뮤텍스 생성 및 상태 확인")]
-            // SAFETY: name은 호출 중 유효한 UTF-16 문자열이며 기본 보안 속성을 사용한다.
+            // SAFETY: name은 호출 중 유효한 UTF-16 문자열이며 기본 보안 속성을 사용합니다.
             let (handle, status) = unsafe {
                 let handle = CreateMutexW(None, false, &name)
                     .map_err(|err| std::io::Error::other(err.to_string()))?;
@@ -93,7 +108,7 @@ mod win32 {
     impl Drop for SingleInstanceGuard {
         fn drop(&mut self) {
             #[expect(unsafe_code, reason = "Win32 FFI: 뮤텍스 핸들 해제")]
-            // SAFETY: 성공한 CreateMutexW 호출에서 받은 핸들을 한 번만 닫는다.
+            // SAFETY: 성공한 CreateMutexW 호출에서 받은 핸들을 한 번만 닫습니다.
             let _ = unsafe { CloseHandle(self.handle) };
         }
     }
@@ -111,6 +126,7 @@ mod tests {
             SingleInstanceGuard::acquire(&id),
             Err(PlatformError::AlreadyRunning)
         ));
+        assert_eq!(format!("{guard:?}"), "SingleInstanceGuard { .. }");
         drop(guard);
         let _again = SingleInstanceGuard::acquire(&id).unwrap();
     }

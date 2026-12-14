@@ -2,18 +2,33 @@ use std::path::PathBuf;
 
 use crate::PlatformError;
 
-pub trait AutoStartManager {
+/// 로그인 시 앱의 자동 실행 여부를 관리합니다.
+pub trait AutoStart {
+    /// 자동 실행 등록 여부를 반환합니다.
+    ///
+    /// # Errors
+    ///
+    /// 앱 이름이 유효하지 않거나 운영체제 설정을 조회할 수 없으면 오류를 반환합니다.
     fn is_enabled(&self) -> Result<bool, PlatformError>;
+
+    /// 자동 실행을 등록하거나 해제합니다.
+    ///
+    /// # Errors
+    ///
+    /// 앱 이름이나 등록할 실행 경로가 유효하지 않거나 설정을 변경할 수 없으면 오류를 반환합니다.
     fn set_enabled(&self, enabled: bool) -> Result<(), PlatformError>;
 }
 
 #[cfg(not(target_os = "windows"))]
+/// 개발 환경에서 자동 실행 상태를 메모리에 보관합니다.
+#[derive(Debug)]
 pub struct OsAutoStart {
     enabled: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(not(target_os = "windows"))]
 impl OsAutoStart {
+    /// 앱 이름과 경로를 무시하고 자동 실행이 꺼진 상태로 초기화합니다.
     pub fn new(_app_name: impl Into<String>, _exe_path: PathBuf) -> Self {
         Self {
             enabled: false.into(),
@@ -22,7 +37,7 @@ impl OsAutoStart {
 }
 
 #[cfg(not(target_os = "windows"))]
-impl AutoStartManager for OsAutoStart {
+impl AutoStart for OsAutoStart {
     fn is_enabled(&self) -> Result<bool, PlatformError> {
         Ok(self.enabled.load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -35,6 +50,8 @@ impl AutoStartManager for OsAutoStart {
 }
 
 #[cfg(target_os = "windows")]
+/// 현재 사용자의 Windows 레지스트리에서 자동 실행을 관리합니다.
+#[derive(Debug)]
 pub struct OsAutoStart {
     app_name: String,
     exe_path: PathBuf,
@@ -51,7 +68,7 @@ mod win32 {
     };
     use windows::core::{HSTRING, w};
 
-    use super::{AutoStartManager, OsAutoStart, PathBuf, PlatformError};
+    use super::{AutoStart, OsAutoStart, PathBuf, PlatformError};
 
     struct RunKey(HKEY);
 
@@ -66,7 +83,7 @@ mod win32 {
             let mut key = HKEY::default();
             let path = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
             #[expect(unsafe_code, reason = "Win32 FFI: 사용자 Run 키 열기")]
-            // SAFETY: 경로는 널 종료 상수이고 key는 유효한 출력 공간이다.
+            // SAFETY: 경로는 널 종료 상수이고 유효한 출력 공간으로 key를 전달합니다.
             let status =
                 unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path, None, access, &raw mut key) };
             if status == ERROR_FILE_NOT_FOUND {
@@ -80,12 +97,13 @@ mod win32 {
     impl Drop for RunKey {
         fn drop(&mut self) {
             #[expect(unsafe_code, reason = "Win32 FFI: Run 키 해제")]
-            // SAFETY: 성공적으로 연 키만 소유하고 한 번 닫는다.
+            // SAFETY: 성공적으로 연 키만 소유하고 한 번만 닫습니다.
             let _ = unsafe { RegCloseKey(self.0) };
         }
     }
 
     impl OsAutoStart {
+        /// 자동 실행에 사용할 앱 이름과 실행 파일 경로를 저장합니다.
         pub fn new(app_name: impl Into<String>, exe_path: PathBuf) -> Self {
             Self {
                 app_name: app_name.into(),
@@ -115,14 +133,14 @@ mod win32 {
         }
     }
 
-    impl AutoStartManager for OsAutoStart {
+    impl AutoStart for OsAutoStart {
         fn is_enabled(&self) -> Result<bool, PlatformError> {
             let name = self.value_name()?;
             let Some(key) = RunKey::open(KEY_QUERY_VALUE)? else {
                 return Ok(false);
             };
             #[expect(unsafe_code, reason = "Win32 FFI: 자동 실행 값 존재 확인")]
-            // SAFETY: 키와 이름은 호출 동안 유효하며 데이터 출력은 요청하지 않는다.
+            // SAFETY: 키와 이름은 호출 동안 유효하며 데이터 출력은 요청하지 않습니다.
             let status = unsafe { RegQueryValueExW(key.0, &name, None, None, None, None) };
             if status == ERROR_FILE_NOT_FOUND {
                 return Ok(false);
@@ -143,12 +161,12 @@ mod win32 {
             if enabled {
                 let data = self.command()?;
                 #[expect(unsafe_code, reason = "Win32 FFI: 자동 실행 명령 저장")]
-                // SAFETY: 키와 이름은 유효하고 data에는 널 종료 UTF-16 명령 전체가 들어 있다.
+                // SAFETY: 키와 이름은 유효하고 data는 널 종료 UTF-16 명령 전체를 포함합니다.
                 let status = unsafe { RegSetValueExW(key.0, &name, None, REG_SZ, Some(&data)) };
                 check(status)
             } else {
                 #[expect(unsafe_code, reason = "Win32 FFI: 자동 실행 값 삭제")]
-                // SAFETY: 유효한 키에서 검증된 이름의 값만 삭제한다.
+                // SAFETY: 유효한 키에서 검증된 이름의 값만 삭제합니다.
                 let status = unsafe { RegDeleteValueW(key.0, &name) };
                 if status == ERROR_FILE_NOT_FOUND {
                     return Ok(());
