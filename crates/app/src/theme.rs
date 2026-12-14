@@ -1,6 +1,9 @@
 use gpui_kit::{
-    App, Hsla,
-    base::TextViewStyle,
+    App, HighlightStyle, Hsla, StyleRefinement, Styled as _,
+    base::{
+        TextViewStyle,
+        input::{DiagnosticColors, InputEditorStyle},
+    },
     component::{ActiveTheme as _, button::ButtonCustomVariant},
     hsla, rgb,
 };
@@ -15,6 +18,9 @@ pub(crate) struct StickyThemeColors {
     pub(crate) border: Hsla,
     pub(crate) text: Hsla,
     pub(crate) muted_text: Hsla,
+    pub(crate) link: Hsla,
+    pub(crate) selection: Hsla,
+    pub(crate) danger: Hsla,
     pub(crate) swatch: Hsla,
     hover: Hsla,
     active: Hsla,
@@ -59,26 +65,21 @@ pub(crate) fn open_indicator(swatch: Hsla, background: Hsla) -> Hsla {
     }
 }
 
-/// GPUI 창 제어 아이콘은 앱 전경색을 사용하므로 필요한 경우 앱 배경색을 적용합니다.
-pub(crate) fn controls_background(header: Hsla, foreground: Hsla, background: Hsla) -> Hsla {
-    if contrast_ratio(foreground, header) >= 3.0 {
-        header
-    } else {
-        background
-    }
-}
-
 /// 메모 색상과 명도에 맞춰 테마 색상을 구성합니다.
 pub(crate) fn sticky_theme(color: StickyColor) -> StickyThemeColors {
     let palette = color.palette();
     let is_dark = color.is_dark();
     let (lightness, hover, active, tint) = if is_dark {
-        (1.0, 0.09, 0.16, 0.18)
+        (1.0, 0.09, 0.16, 0.22)
     } else {
-        (0.0, 0.06, 0.12, 0.14)
+        (0.0, 0.06, 0.12, 0.18)
     };
+    let link = palette_color(if is_dark { 0x76_B5_FF } else { 0x1D_4E_D8 });
     StickyThemeColors {
         is_dark,
+        link,
+        selection: link.opacity(if is_dark { 0.30 } else { 0.20 }),
+        danger: palette_color(if is_dark { 0xF8_71_71 } else { 0xB9_1C_1C }),
         hover: hsla(0.0, 0.0, lightness, hover),
         active: hsla(0.0, 0.0, lightness, active),
         accent_tint: hsla(0.0, 0.0, lightness, tint),
@@ -97,30 +98,69 @@ pub(crate) fn sticky_icon_button(
     active: bool,
     cx: &App,
 ) -> ButtonCustomVariant {
-    let button = ButtonCustomVariant::new(cx)
+    // 선택된 버튼은 일반 호버를 건너뛰고 active 배경을 그대로 사용합니다.
+    ButtonCustomVariant::new(cx)
         .foreground(if active { theme.text } else { theme.muted_text })
         .hover_foreground(theme.text)
         .hover(theme.hover)
-        .active(theme.active);
-    if active {
-        // GPUI는 기본 배경색을 20% 농도로 그리므로 선택된 버튼의 호버 배경에는 active 색을 사용합니다.
-        button
-            .color(theme.accent_tint)
-            .active(theme.accent_tint)
-            .hover(theme.active)
-    } else {
-        button
-    }
+        .active(if active {
+            theme.accent_tint
+        } else {
+            theme.active
+        })
 }
 
-/// 삭제 버튼에 마우스를 올리면 위험 색상을 표시하도록 설정합니다.
+/// 메모의 삭제 및 닫기 버튼에 위험 색상을 적용합니다.
 pub(crate) fn sticky_danger_button(theme: &StickyThemeColors, cx: &App) -> ButtonCustomVariant {
-    let danger = cx.theme().danger;
+    danger_button(theme.muted_text, theme.danger, cx)
+}
+
+/// 허브 배경의 밝기에 맞춰 오류와 삭제에 사용할 색상을 선택합니다.
+pub(crate) fn hub_danger(is_dark: bool) -> Hsla {
+    palette_color(if is_dark { 0xFC_A5_A5 } else { 0xB9_1C_1C })
+}
+
+/// 허브 카드의 삭제 버튼에 허브 테마의 위험 색상을 적용합니다.
+pub(crate) fn hub_danger_button(cx: &App) -> ButtonCustomVariant {
+    danger_button(
+        cx.theme().muted_foreground,
+        hub_danger(cx.theme().is_dark()),
+        cx,
+    )
+}
+
+fn danger_button(foreground: Hsla, danger: Hsla, cx: &App) -> ButtonCustomVariant {
     ButtonCustomVariant::new(cx)
-        .foreground(theme.muted_text)
+        .foreground(foreground)
         .hover_foreground(danger)
         .hover(danger.opacity(0.10))
         .active(danger.opacity(0.18))
+}
+
+fn editor_colors(theme: &StickyThemeColors) -> InputEditorStyle {
+    InputEditorStyle {
+        foreground: theme.text,
+        muted_foreground: theme.muted_text,
+        background: theme.background,
+        border: theme.border,
+        selection: theme.selection,
+        caret: theme.text,
+        diagnostics: DiagnosticColors {
+            error: theme.danger,
+            warning: theme.text,
+            info: theme.link,
+            hint: theme.muted_text,
+        },
+        ..Default::default()
+    }
+}
+
+/// 편집기의 커서와 선택 영역을 메모 색상에 맞추고 구문 강조 규칙을 연결합니다.
+pub(crate) fn sticky_editor_style(theme: &StickyThemeColors, cx: &App) -> InputEditorStyle {
+    InputEditorStyle {
+        highlight_styles: cx.theme().highlight_theme.clone(),
+        ..editor_colors(theme)
+    }
 }
 
 /// 메모 테마에 맞춰 마크다운 미리보기 스타일을 구성합니다.
@@ -128,13 +168,23 @@ pub(crate) fn sticky_markdown_style(theme: &StickyThemeColors) -> TextViewStyle 
     TextViewStyle::default()
         .with_foreground(theme.text)
         .with_muted_foreground(theme.muted_text)
+        .with_link(theme.link)
+        .with_selection(theme.selection)
         .with_border(theme.border)
         .with_code_background(theme.header)
+        .with_inline_code(HighlightStyle {
+            background_color: Some(theme.header),
+            ..Default::default()
+        })
+        .with_table(StyleRefinement::default().bg(theme.background))
+        .with_table_row_hover(theme.hover)
         .with_dark(theme.is_dark)
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::component::ThemeColor;
+
     use super::*;
 
     #[test]
@@ -152,12 +202,68 @@ mod tests {
                     );
                 }
             }
-            for (background, foreground) in [(white, black), (palette_color(0x20_20_20), white)] {
+            for background in [white, palette_color(0x20_20_20)] {
                 let marker = open_indicator(theme.swatch, background);
                 assert!(contrast_ratio(marker, background) >= 3.0, "{color:?}");
-                let controls = controls_background(theme.header, foreground, background);
-                assert!(contrast_ratio(foreground, controls) >= 3.0, "{color:?}");
             }
+        }
+    }
+
+    #[test]
+    fn markdown_and_editor_keep_contrast_on_every_note() {
+        for color in StickyColor::ALL {
+            let theme = sticky_theme(color);
+            let style = sticky_markdown_style(&theme);
+            let editor = editor_colors(&theme);
+            let dark = color.is_dark();
+            let check = palette_color(if dark { 0 } else { 0xFF_FF_FF });
+            assert_eq!(style.is_dark(), dark);
+            assert_eq!(style.selection(), editor.selection);
+            assert_eq!(style.table_row_hover(), Some(theme.hover));
+            assert_eq!(style.table().background, Some(theme.background.into()));
+            assert_eq!(style.table_cell().background, None);
+            let code = style.inline_code().background_color.unwrap();
+            assert_eq!(code, theme.header);
+            let hover = theme.header.blend(theme.danger.opacity(0.10));
+            for (role, fg, bg, minimum) in [
+                (
+                    "링크",
+                    style.link(),
+                    theme.background,
+                    if dark { 6.0 } else { 5.0 },
+                ),
+                ("체크", check, style.link(), if dark { 7.0 } else { 6.0 }),
+                ("인라인 코드", style.foreground(), code, 4.5),
+                (
+                    "위험",
+                    theme.danger,
+                    theme.header,
+                    if dark { 5.0 } else { 4.5 },
+                ),
+                ("삭제 호버", theme.danger, hover, 3.5),
+                ("커서", editor.caret, editor.background, 4.5),
+                ("입력 안내", editor.muted_foreground, editor.background, 4.5),
+                (
+                    "선택",
+                    editor.foreground,
+                    editor.background.blend(editor.selection),
+                    4.5,
+                ),
+            ] {
+                let ratio = contrast_ratio(fg, bg);
+                assert!(ratio >= minimum, "{color:?} {role} {ratio}");
+            }
+        }
+    }
+
+    #[test]
+    fn hub_errors_and_delete_hover_stay_legible() {
+        for (dark, theme) in [(false, ThemeColor::light()), (true, ThemeColor::dark())] {
+            let danger = hub_danger(dark);
+            let banner = theme.background.blend(danger.opacity(0.08));
+            let card = theme.background.blend(theme.secondary.opacity(0.5));
+            assert!(contrast_ratio(danger, banner) >= 4.5);
+            assert!(contrast_ratio(danger, card.blend(danger.opacity(0.10))) >= 4.5);
         }
     }
 
@@ -172,6 +278,9 @@ mod tests {
                 t.border,
                 t.text,
                 t.muted_text,
+                t.link,
+                t.selection,
+                t.danger,
                 t.swatch,
                 t.hover,
                 t.active,

@@ -30,15 +30,17 @@ pub fn set_window_always_on_top(
 ///
 /// # Errors
 ///
-/// Win32 창 핸들을 얻지 못하거나 창 순서 변경에 실패하면 오류를 반환합니다.
+/// Win32 창 핸들을 얻지 못하거나 창 순서 변경 또는 상태 확인에 실패하면 오류를 반환합니다.
+/// 실제 상단 고정 상태가 요청과 다른 경우에도 오류를 반환합니다.
 pub fn set_window_always_on_top(
     handle: &impl HasWindowHandle,
     always_on_top: bool,
 ) -> Result<(), PlatformError> {
     use raw_window_handle::RawWindowHandle;
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{ERROR_SUCCESS, GetLastError, HWND, SetLastError};
     use windows::Win32::UI::WindowsAndMessaging::{
-        HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+        GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
     };
 
     let window = handle
@@ -68,7 +70,42 @@ pub fn set_window_always_on_top(
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         )
     };
-    result.map_err(|e| PlatformError::WindowControl(e.to_string()))
+    result.map_err(|e| PlatformError::WindowControl(e.to_string()))?;
+
+    // 확장 스타일이 0인 정상 창과 조회 실패를 구분합니다.
+    #[expect(
+        unsafe_code,
+        reason = "Win32 FFI: 창 확장 스타일과 스레드 오류 코드 조회"
+    )]
+    // SAFETY: 대여 중인 창의 스타일을 읽고 같은 스레드에서 즉시 오류 코드를 확인합니다.
+    let (style, error) = unsafe {
+        SetLastError(ERROR_SUCCESS);
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        (style, GetLastError())
+    };
+    if style == 0 && error != ERROR_SUCCESS {
+        return Err(PlatformError::WindowControl(format!(
+            "GetWindowLongPtrW 호출에 실패했습니다. Win32 오류 {}",
+            error.0
+        )));
+    }
+    let applied = style.cast_unsigned() as u64 & u64::from(WS_EX_TOPMOST.0) != 0;
+    tracing::debug!(
+        requested = always_on_top,
+        applied,
+        "Win32 창 항상 위 상태를 적용했습니다."
+    );
+    if applied != always_on_top {
+        tracing::warn!(
+            requested = always_on_top,
+            applied,
+            "Win32 SetWindowPos 성공 후 WS_EX_TOPMOST 상태가 요청과 다릅니다."
+        );
+        return Err(PlatformError::WindowControl(format!(
+            "WS_EX_TOPMOST 상태가 요청과 다릅니다. 요청={always_on_top}, 적용={applied}"
+        )));
+    }
+    Ok(())
 }
 
 /// 주 모니터의 작업 영역을 맨 앞에 두고 활성 모니터의 작업 영역을 반환합니다.

@@ -16,7 +16,8 @@ use sticky_memo_domain::{
     StickyColor, WindowBounds, clamp_bounds_to_monitors,
 };
 use sticky_memo_platform::{
-    AutoStart, DesktopBridge, OsAutoStart, PlatformEvent, active_monitors, set_window_always_on_top,
+    AutoStart, DesktopBridge, OsAutoStart, PlatformError, PlatformEvent, active_monitors,
+    set_window_always_on_top,
 };
 use sticky_memo_storage::{NoteRepository, SqliteNoteRepository, StorageError, StorageMode};
 
@@ -66,6 +67,7 @@ enum OpenMode {
 struct StickyWindow {
     handle: AnyWindowHandle,
     view: WeakEntity<StickyNoteView>,
+    effective_pinned: bool,
 }
 
 /// 논리 좌표로 복원 위치를 보정하고 창 중심이 놓일 디스플레이를 선택합니다.
@@ -210,15 +212,23 @@ impl AppStore {
         self.open_sticky_windows.contains_key(&id)
     }
 
+    /// 열린 창은 마지막으로 적용된 고정 상태를, 닫힌 메모는 저장된 설정을 표시합니다.
+    pub(crate) fn effective_pinned(&self, note: &Note) -> bool {
+        self.open_sticky_windows
+            .get(&note.id)
+            .map_or(note.always_on_top, |entry| entry.effective_pinned)
+    }
+
     /// 오류를 기록하고 허브에 표시할 메시지를 갱신합니다.
     pub(crate) fn report(&mut self, error: impl fmt::Display, cx: &mut Context<'_, Self>) {
         self.set_error(error, "작업을 완료하지 못했습니다.");
         cx.notify();
     }
 
-    fn set_error(&mut self, error: impl fmt::Display, message: &'static str) {
+    fn set_error(&mut self, error: impl fmt::Display, message: &'static str) -> &'static str {
         tracing::error!(%error, db = %self.db_path.display());
         self.last_error = Some(message);
+        message
     }
 
     /// 이전 오류를 해제하고 허브를 갱신합니다.
@@ -421,6 +431,7 @@ impl AppStore {
                     StickyWindow {
                         handle: window.window_handle(),
                         view: view.downgrade(),
+                        effective_pinned: false,
                     },
                 );
                 if changed {
@@ -434,8 +445,8 @@ impl AppStore {
                         cx,
                     );
                 }
-                if pinned && let Err(error) = set_window_always_on_top(window, true) {
-                    store.report(error, cx);
+                if pinned && let Err(message) = store.set_always_on_top(id, true, window, cx) {
+                    view.update(cx, |view, cx| view.pin_failed(true, message, cx));
                 }
                 cx.notify();
             });
@@ -594,45 +605,102 @@ impl AppStore {
         }
     }
 
-    /// 메모 색상을 저장합니다.
+    /// 메모 색상을 저장하고 성공 여부를 반환합니다.
     pub(crate) fn update_color(
         &mut self,
         id: NoteId,
         color: StickyColor,
         cx: &mut Context<'_, Self>,
-    ) {
-        self.save(
+    ) -> bool {
+        let saved = self.persist(
             id,
             &NotePatch {
                 color: Some(color),
                 ..Default::default()
             },
-            cx,
         );
+        if !saved {
+            self.last_error = Some("메모 색상을 저장하지 못했습니다.");
+        }
+        cx.notify();
+        saved
     }
 
-    /// 창 고정 상태를 전환하고 저장에 실패하면 이전 상태로 복구를 시도합니다.
-    pub(crate) fn toggle_always_on_top(
+    /// 재시도해도 같은 상태가 되도록 고정 여부를 명시적으로 적용합니다.
+    ///
+    /// # Errors
+    /// 창 제어, 설정 저장 또는 복구에 실패하면 메모와 허브에 표시할 메시지를 반환합니다.
+    pub(crate) fn set_always_on_top(
         &mut self,
         id: NoteId,
+        enabled: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) {
-        let Some(note) = self.note(id) else { return };
-        let enabled = !note.always_on_top;
-        if let Err(error) = set_window_always_on_top(window, enabled) {
-            self.report(error, cx);
-        } else if !self.save(
+    ) -> Result<bool, &'static str> {
+        let result = if let Some(entry) = self.open_sticky_windows.get(&id) {
+            let mut pinned = entry.effective_pinned;
+            let result = self.apply_pin(id, &mut pinned, enabled, |value| {
+                set_window_always_on_top(window, value)
+            });
+            if let Some(entry) = self.open_sticky_windows.get_mut(&id) {
+                entry.effective_pinned = pinned;
+            }
+            result
+        } else {
+            Err(self.set_error(id, "고정할 메모 창을 찾지 못했습니다."))
+        };
+        cx.notify();
+        result
+    }
+
+    fn apply_pin(
+        &mut self,
+        id: NoteId,
+        pinned: &mut bool,
+        enabled: bool,
+        mut apply: impl FnMut(bool) -> Result<(), PlatformError>,
+    ) -> Result<bool, &'static str> {
+        const RESTORE_FAILED: &str = "창 고정을 복원하지 못했습니다.";
+        const ROLLBACK_FAILED: &str = "창 고정 저장과 복구에 실패했습니다.";
+        let Some(note) = self.note(id) else {
+            return Err(self.set_error(StorageError::NoteNotFound(id), "메모를 찾지 못했습니다."));
+        };
+        let saved = note.always_on_top;
+        let previous = *pinned;
+        if enabled != previous {
+            apply(enabled).map_err(|error| {
+                let message = if saved && enabled {
+                    RESTORE_FAILED
+                } else {
+                    "창 고정을 변경하지 못했습니다."
+                };
+                self.set_error(error, message)
+            })?;
+            *pinned = enabled;
+        }
+        // 복원하거나 저장된 상태로 되돌릴 때는 메모 수정 시각을 변경하지 않습니다.
+        if saved == enabled {
+            if matches!(self.last_error, Some(RESTORE_FAILED | ROLLBACK_FAILED)) {
+                self.last_error = None;
+            }
+            return Ok(enabled);
+        }
+        if self.persist(
             id,
             &NotePatch {
                 always_on_top: Some(enabled),
                 ..Default::default()
             },
-            cx,
-        ) && let Err(error) = set_window_always_on_top(window, !enabled)
-        {
-            self.report(error, cx);
+        ) {
+            return Ok(enabled);
         }
+        if previous != enabled {
+            apply(previous).map_err(|error| self.set_error(error, ROLLBACK_FAILED))?;
+            *pinned = previous;
+        }
+        let message = "창 고정 설정을 저장하지 못했습니다.";
+        self.last_error = Some(message);
+        Err(message)
     }
 
     /// 메모를 소프트 삭제하고 열린 편집기 창을 닫습니다.
@@ -713,6 +781,100 @@ mod tests {
             DesktopBridge::inactive(),
             UtcOffset::UTC,
         )
+    }
+
+    #[test]
+    fn pin_failure_and_restore_retry_use_actual_window_state() -> anyhow::Result<()> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let note = seed_welcome(&repo)?.context("환영 메모가 없습니다.")?;
+        let mut store = test_store(repo);
+        let mut pinned = false;
+        let fail = |_| Err(PlatformError::WindowControl("테스트".into()));
+        assert_eq!(
+            store.apply_pin(note.id, &mut pinned, true, fail),
+            Err("창 고정을 변경하지 못했습니다.")
+        );
+        assert!(!pinned);
+        assert_eq!(store.note(note.id), Some(&note));
+        assert_eq!(
+            store.apply_pin(note.id, &mut pinned, true, |_| Ok(())),
+            Ok(true)
+        );
+        assert!(pinned);
+        let saved = store
+            .repo
+            .get(note.id)?
+            .context("저장된 메모가 없습니다.")?;
+        assert!(saved.always_on_top);
+
+        // 새 창은 저장된 설정과 관계없이 비고정 상태에서 복원을 시작합니다.
+        pinned = false;
+        assert_eq!(
+            store.apply_pin(note.id, &mut pinned, true, fail),
+            Err("창 고정을 복원하지 못했습니다.")
+        );
+        assert_eq!(store.last_error(), Some("창 고정을 복원하지 못했습니다."));
+        assert!(!pinned);
+        assert_eq!(
+            store.apply_pin(note.id, &mut pinned, true, |_| Ok(())),
+            Ok(true)
+        );
+        assert!(pinned);
+        assert_eq!(store.last_error(), None);
+        assert_eq!(store.repo.get(note.id)?, Some(saved));
+        assert_eq!(
+            store.apply_pin(note.id, &mut pinned, false, |_| Ok(())),
+            Ok(false)
+        );
+        assert!(!pinned);
+        Ok(())
+    }
+
+    #[test]
+    fn pin_save_failure_rolls_back_or_retries_only_the_write() -> anyhow::Result<()> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let note = seed_welcome(&repo)?.context("환영 메모가 없습니다.")?;
+        let mut store = test_store(repo);
+        store.repo.purge(note.id)?;
+        let mut pinned = false;
+        let mut calls = Vec::new();
+        let result = store.apply_pin(note.id, &mut pinned, true, |enabled| {
+            calls.push(enabled);
+            Ok(())
+        });
+        assert_eq!(result, Err("창 고정 설정을 저장하지 못했습니다."));
+        assert_eq!(store.last_error(), result.err());
+        assert_eq!(calls, [true, false]);
+        assert!(!pinned);
+        let result = store.apply_pin(note.id, &mut pinned, true, |enabled| {
+            if enabled {
+                Ok(())
+            } else {
+                Err(PlatformError::WindowControl("테스트".into()))
+            }
+        });
+        assert_eq!(result, Err("창 고정 저장과 복구에 실패했습니다."));
+        assert_eq!(store.last_error(), result.err());
+        assert!(pinned);
+        assert_eq!(store.note(note.id), Some(&note));
+
+        store.repo.create(&note)?;
+        calls.clear();
+        let result = store.apply_pin(note.id, &mut pinned, true, |enabled| {
+            calls.push(enabled);
+            Ok(())
+        });
+        assert_eq!(result, Ok(true));
+        assert_eq!(calls, Vec::<bool>::new());
+        assert!(pinned);
+        assert!(
+            store
+                .repo
+                .get(note.id)?
+                .context("저장된 메모가 없습니다.")?
+                .always_on_top
+        );
+        Ok(())
     }
 
     #[test]

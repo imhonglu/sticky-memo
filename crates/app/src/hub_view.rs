@@ -18,7 +18,7 @@ use sticky_memo_storage::StorageMode;
 use crate::{
     FocusSearch, NewStickyNote,
     app_state::{AppStore, shortcut_label},
-    theme::{open_indicator, sticky_theme},
+    theme::{hub_danger, hub_danger_button, open_indicator, sticky_theme},
 };
 
 /// 현재 시각의 시간대를 기준으로 수정 시각을 상대 시간이나 날짜로 표시합니다.
@@ -119,7 +119,7 @@ impl NoteHubView {
 
     fn new_button(id: &'static str, cx: &Context<'_, Self>) -> Button {
         Button::new(id)
-            .xsmall()
+            .small()
             .primary()
             .icon(IconName::Plus)
             .tooltip(format!("새 메모 ({})", shortcut_label('N')))
@@ -165,9 +165,10 @@ impl NoteHubView {
                     .items_center()
                     .gap_1()
                     .pr_2()
+                    .occlude()
                     .child(
                         Button::new("startup")
-                            .xsmall()
+                            .small()
                             .ghost()
                             .selected(enabled)
                             .toggled(enabled)
@@ -212,6 +213,7 @@ impl NoteHubView {
             )
             .children(StickyColor::ALL.map(|color| {
                 let checked = selected == Some(color);
+                let palette = sticky_theme(color);
                 div()
                     .id(color.as_str())
                     .flex_shrink_0()
@@ -230,7 +232,9 @@ impl NoteHubView {
                         div()
                             .size(px(14.0))
                             .rounded_full()
-                            .bg(sticky_theme(color).swatch),
+                            .border_1()
+                            .border_color(palette.border)
+                            .bg(palette.swatch),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.store.update(cx, |store, cx| {
@@ -251,12 +255,13 @@ impl NoteHubView {
     }
 
     fn error_banner(error: &'static str, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let danger = hub_danger(cx.theme().is_dark());
         div()
             .px_3()
             .py_1()
             .text_xs()
-            .bg(cx.theme().danger.opacity(0.08))
-            .text_color(cx.theme().danger)
+            .bg(danger.opacity(0.08))
+            .text_color(danger)
             .flex()
             .items_center()
             .gap_1()
@@ -276,6 +281,7 @@ impl NoteHubView {
     fn card(
         note: &Note,
         opened: bool,
+        pinned: bool,
         now: OffsetDateTime,
         cx: &Context<'_, Self>,
     ) -> impl IntoElement + use<> {
@@ -287,8 +293,21 @@ impl NoteHubView {
         let hover = cx.theme().secondary.opacity(0.5);
         let title = div()
             .flex()
+            .h_6()
             .items_center()
             .gap_1p5()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(note.title()),
+            )
+            .when(pinned, |row| {
+                row.child(Icon::new(IconName::Pin).xsmall().text_color(muted))
+            })
+            .child(div().flex_1())
             .when(opened, |row| {
                 row.child(
                     div()
@@ -298,18 +317,6 @@ impl NoteHubView {
                         .flex_shrink_0(),
                 )
             })
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(note.title()),
-            )
-            .when(note.always_on_top, |row| {
-                row.child(Icon::new(IconName::Pin).xsmall().text_color(muted))
-            })
-            .child(div().flex_1())
             .child(
                 div()
                     .flex_shrink_0()
@@ -353,10 +360,9 @@ impl NoteHubView {
                 )
             });
         let delete = Button::new(SharedString::from(format!("delete-{id}")))
-            .xsmall()
-            .ghost()
+            .small()
+            .custom(hub_danger_button(cx))
             .icon(IconName::Trash)
-            .text_color(muted)
             .tooltip("삭제")
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.store
@@ -376,7 +382,7 @@ impl NoteHubView {
                     .items_start()
                     .hover(move |s| s.bg(hover))
                     .child(content)
-                    .child(div().pt_1p5().pr_1p5().child(delete)),
+                    .child(div().pt_2().pr_2().child(delete)),
             )
     }
 }
@@ -408,16 +414,19 @@ impl Render for NoteHubView {
                             "아직 메모가 없습니다."
                         })
                         .when(!filtered, |empty| {
-                            empty.child(Self::new_button("first-note", cx).small().label("새 메모"))
+                            empty.child(Self::new_button("first-note", cx).label("새 메모"))
                         }),
                 )
             })
-            .children(
-                store
-                    .notes()
-                    .iter()
-                    .map(|note| Self::card(note, store.is_window_open(note.id), now, cx)),
-            );
+            .children(store.notes().iter().map(|note| {
+                Self::card(
+                    note,
+                    store.is_window_open(note.id),
+                    store.effective_pinned(note),
+                    now,
+                    cx,
+                )
+            }));
         div()
             .size_full()
             .flex()
