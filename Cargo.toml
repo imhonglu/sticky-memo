@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.0-rc.1"
 edition = "2024"
 # 모든 크레이트의 최소 지원 버전을 로컬과 CI에서 사용하는 mise 툴체인의 부 버전에 맞춰 관리합니다.
 # https://doc.rust-lang.org/cargo/reference/rust-version.html
@@ -81,3 +81,10 @@ todo = "warn"
 # UI 스타일 빌더와 도메인 매핑에서 빈번히 발생하는 과도한 페단틱 경고만 선별 완화합니다.
 module_name_repetitions = "allow"
 must_use_candidate = "allow"
+
+# Windows 배포 바이너리 크기를 줄이고 최적화 수준을 높입니다.
+# https://doc.rust-lang.org/cargo/reference/profiles.html#release
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

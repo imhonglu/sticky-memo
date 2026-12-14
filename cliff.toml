@@ -1,0 +1,36 @@
+# Conventional Commits에서 릴리스 태그별 변경 사항을 추출하고 호환성이 깨지는 변경을 보호합니다.
+# https://git-cliff.org/docs/configuration
+[changelog]
+# 그룹 이름의 정렬 순서와 무관하게 기능부터 되돌리기까지 일정한 순서로 출력합니다.
+# https://git-cliff.org/docs/templating
+body = """
+{% for group in ["새 기능", "버그 수정", "성능 개선", "UI·스타일", "리팩터링", "문서", "빌드·CI·도구", "되돌리기"] -%}
+{% set entries = commits | filter(attribute="group", value=group) -%}
+{% if entries | length > 0 -%}
+## {{ group }}
+
+{% for commit in entries -%}
+- {% if commit.scope %}**({{ commit.scope }})** {% endif %}{{ commit.message }} ({{ commit.id | truncate(length=7, end="") }})
+{% endfor %}
+{% endif -%}
+{% endfor -%}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+protect_breaking_commits = true
+tag_pattern = "v[0-9].*"
+commit_parsers = [
+  { message = "^Merge pull request", skip = true },
+  { message = "^Merge branch", skip = true },
+  { message = "^feat", group = "새 기능" },
+  { message = "^fix", group = "버그 수정" },
+  { message = "^perf", group = "성능 개선" },
+  { message = "^style", group = "UI·스타일" },
+  { message = "^refactor", group = "리팩터링" },
+  { message = "^docs", group = "문서" },
+  { message = "^(build|ci|chore|test)", group = "빌드·CI·도구" },
+  { message = "^revert", group = "되돌리기" },
+]

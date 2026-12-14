@@ -43,7 +43,7 @@ sticky-memo-app (crates/app)         GPUI(gpui-kit) 멀티 윈도우 UI, 상태 
 - `crates/platform`은 Windows 전용 코드를 `#[cfg(target_os = "windows")]`로 격리하고, macOS 개발 환경에서도 컴파일·실행되도록 비-Windows 구현을 함께 유지합니다.
 - `crates/app`에 SQL 문자열이나 Win32 FFI를 직접 두지 않습니다.
 
-상세 설계는 [docs/architecture.md](docs/architecture.md), Rust 입문자 기준 작성 규칙은 [docs/conventions.md](docs/conventions.md), Windows 패키징은 [packaging/README.md](packaging/README.md)에 둡니다.
+상세 설계는 [docs/architecture.md](docs/architecture.md), Rust 입문자 기준 작성 규칙은 [docs/conventions.md](docs/conventions.md), Windows 패키징 및 릴리스 정책은 [packaging/README.md](packaging/README.md)에 둡니다.
 
 ## 스킬 소유권
 
@@ -58,7 +58,7 @@ sticky-memo-app (crates/app)         GPUI(gpui-kit) 멀티 윈도우 UI, 상태 
 - **린트 예외·공개 계약**: `#[allow(...)]` 대신 `#[expect(..., reason = "...")]`를 우선합니다. 모든 공개 타입은 `Debug`를 구현하고(`C-DEBUG`), 공개 크레이트·타입·함수에 간결한 `rustdoc`과 일관된 주석 문체(`~합니다.`)를 유지합니다.
 - **macOS 개발 빌드**: 루트 [Cargo.toml](Cargo.toml)에서 활성화한 `gpui-kit`의 `gpui-pre` 피처가 `runtime_shaders`를 켜므로, 별도 직접 의존성 없이 Xcode 미설치 macOS에서도 빌드됩니다.
 
-검사 설정 정본은 [Cargo.toml](Cargo.toml), [rustfmt.toml](rustfmt.toml), [clippy.toml](clippy.toml), [deny.toml](deny.toml), [taplo.toml](taplo.toml), [typos.toml](typos.toml), [lefthook.yml](lefthook.yml), [.gitattributes](.gitattributes)입니다.
+검사 및 릴리스 설정 정본은 [Cargo.toml](Cargo.toml), [rustfmt.toml](rustfmt.toml), [clippy.toml](clippy.toml), [deny.toml](deny.toml), [taplo.toml](taplo.toml), [typos.toml](typos.toml), [lefthook.yml](lefthook.yml), [cliff.toml](cliff.toml), [.gitattributes](.gitattributes)입니다.
 
 ## 검증 및 완료 조건
 
