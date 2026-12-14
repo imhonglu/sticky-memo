@@ -4,7 +4,6 @@ use gpui_kit::{
     component::{ActiveTheme as _, button::ButtonCustomVariant},
     hsla, rgb,
 };
-use time::OffsetDateTime;
 
 use sticky_memo_domain::StickyColor;
 
@@ -28,6 +27,45 @@ fn palette_color(value: u32) -> Hsla {
     // RGB 변환 시 반올림으로 채도가 1을 조금 넘을 수 있어 hsla로 정규화합니다.
     let color = Hsla::from(rgb(value));
     hsla(color.h, color.s, color.l, color.a)
+}
+
+/// sRGB 채널을 선형화해 WCAG 상대 휘도를 계산합니다.
+fn luminance(color: Hsla) -> f32 {
+    fn linear(channel: f32) -> f32 {
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    let rgb = color.to_rgb();
+    0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+}
+
+fn contrast_ratio(foreground: Hsla, background: Hsla) -> f32 {
+    let a = luminance(background.blend(foreground));
+    let b = luminance(background);
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// 메모 색상이 카드에 묻히면 대비가 충분한 상태 표시 색상을 선택합니다.
+pub(crate) fn open_indicator(swatch: Hsla, background: Hsla) -> Hsla {
+    if contrast_ratio(swatch, background) >= 3.0 {
+        swatch
+    } else if contrast_ratio(palette_color(0x28_28_30), background) >= 3.0 {
+        palette_color(0x28_28_30)
+    } else {
+        palette_color(0xFF_FF_FF)
+    }
+}
+
+/// GPUI 창 제어 아이콘은 앱 전경색을 사용하므로 필요한 경우 앱 배경색을 적용합니다.
+pub(crate) fn controls_background(header: Hsla, foreground: Hsla, background: Hsla) -> Hsla {
+    if contrast_ratio(foreground, header) >= 3.0 {
+        header
+    } else {
+        background
+    }
 }
 
 /// 메모 색상과 명도에 맞춰 테마 색상을 구성합니다.
@@ -95,56 +133,31 @@ pub(crate) fn sticky_markdown_style(theme: &StickyThemeColors) -> TextViewStyle 
         .with_dark(theme.is_dark)
 }
 
-/// 현재 시각의 시간대를 기준으로 수정 시각을 상대 시간이나 날짜로 표시합니다.
-pub(crate) fn format_relative_time(updated_at: OffsetDateTime, now: OffsetDateTime) -> String {
-    let elapsed = now - updated_at;
-    if elapsed.whole_minutes() < 1 {
-        return "방금 전".into();
-    }
-    let date = updated_at.to_offset(now.offset()).date();
-    if date == now.date() {
-        if elapsed.whole_hours() == 0 {
-            format!("{}분 전", elapsed.whole_minutes())
-        } else {
-            format!("{}시간 전", elapsed.whole_hours())
-        }
-    } else if Some(date) == now.date().previous_day() {
-        "어제".into()
-    } else if date.year() == now.year() {
-        format!("{}월 {}일", u8::from(date.month()), date.day())
-    } else {
-        format!(
-            "{}.{:02}.{:02}",
-            date.year(),
-            u8::from(date.month()),
-            date.day()
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use time::{Date, Duration, Month};
-
     use super::*;
 
     #[test]
-    fn relative_time_uses_calendar_days_and_handles_clock_skew() {
-        let now = Date::from_calendar_date(2026, Month::January, 4)
-            .unwrap()
-            .with_hms(12, 0, 0)
-            .unwrap()
-            .assume_utc();
-        for (age, expected) in [
-            (Duration::hours(-1), "방금 전"),
-            (Duration::seconds(59), "방금 전"),
-            (Duration::minutes(1), "1분 전"),
-            (Duration::hours(2), "2시간 전"),
-            (Duration::hours(13), "어제"),
-            (Duration::days(2), "1월 2일"),
-            (Duration::days(365), "2025.01.04"),
-        ] {
-            assert_eq!(format_relative_time(now - age, now), expected);
+    fn contrast_meets_text_and_control_thresholds() {
+        let white = palette_color(0xFF_FF_FF);
+        let black = palette_color(0);
+        assert!((contrast_ratio(black, white) - 21.0).abs() < 0.001);
+        for color in StickyColor::ALL {
+            let theme = sticky_theme(color);
+            for background in [theme.background, theme.header] {
+                for text in [theme.text, theme.muted_text] {
+                    assert!(
+                        contrast_ratio(text, background) >= 4.5,
+                        "{color:?} {text:?}"
+                    );
+                }
+            }
+            for (background, foreground) in [(white, black), (palette_color(0x20_20_20), white)] {
+                let marker = open_indicator(theme.swatch, background);
+                assert!(contrast_ratio(marker, background) >= 3.0, "{color:?}");
+                let controls = controls_background(theme.header, foreground, background);
+                assert!(contrast_ratio(foreground, controls) >= 3.0, "{color:?}");
+            }
         }
     }
 

@@ -71,7 +71,8 @@ pub fn set_window_always_on_top(
     result.map_err(|e| PlatformError::WindowControl(e.to_string()))
 }
 
-/// 활성 모니터의 작업 영역을 반환하며 조회 결과가 없거나 조회를 지원하지 않으면 기본 작업 영역 하나를 반환합니다.
+/// 주 모니터의 작업 영역을 맨 앞에 두고 활성 모니터의 작업 영역을 반환합니다.
+/// 조회 결과가 없거나 조회를 지원하지 않으면 기본 작업 영역 하나를 반환합니다.
 pub fn active_monitors() -> Vec<MonitorRect> {
     #[cfg(target_os = "windows")]
     {
@@ -89,12 +90,13 @@ fn work_areas() -> Vec<MonitorRect> {
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
     };
+    use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
     use windows::core::BOOL;
 
     #[expect(unsafe_code, reason = "Win32 FFI: 동기 모니터 열거 콜백")]
     #[expect(
         clippy::cast_precision_loss,
-        reason = "실제 화면 픽셀 좌표는 f32 정밀도 범위 내에 있다"
+        reason = "실제 화면 픽셀 좌표는 f32 정밀도 범위 내에 있습니다."
     )]
     // SAFETY: 아래 EnumDisplayMonitors 호출에서만 사용하며 data는 호출 중 유효합니다.
     unsafe extern "system" fn collect(
@@ -114,13 +116,20 @@ fn work_areas() -> Vec<MonitorRect> {
             if area.right > area.left && area.bottom > area.top {
                 // SAFETY: 동기 콜백 실행 중에는 이 콜백만 벡터에 접근합니다.
                 let screens = unsafe { &mut *(data.0 as *mut Vec<MonitorRect>) };
-                screens.push(MonitorRect {
+                let rect = MonitorRect {
                     x: area.left as f32,
                     y: area.top as f32,
                     width: area.right.saturating_sub(area.left) as f32,
                     height: area.bottom.saturating_sub(area.top) as f32,
-                });
+                };
+                if info.dwFlags & MONITORINFOF_PRIMARY != 0 {
+                    screens.insert(0, rect);
+                } else {
+                    screens.push(rect);
+                }
             }
+        } else {
+            tracing::warn!(?monitor, "GetMonitorInfoW 호출에 실패했습니다.");
         }
         BOOL(1)
     }
@@ -129,7 +138,10 @@ fn work_areas() -> Vec<MonitorRect> {
     let data = LPARAM(&raw mut screens as isize);
     #[expect(unsafe_code, reason = "Win32 FFI: 모니터 열거")]
     // SAFETY: screens는 동기 열거가 끝날 때까지 이동하거나 해제하지 않습니다.
-    let _ = unsafe { EnumDisplayMonitors(None, None, Some(collect), data) };
+    let ok = unsafe { EnumDisplayMonitors(None, None, Some(collect), data) };
+    if !ok.as_bool() {
+        tracing::warn!("EnumDisplayMonitors 호출에 실패했습니다.");
+    }
     screens
 }
 

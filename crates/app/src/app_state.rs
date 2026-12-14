@@ -6,13 +6,14 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Context, Window, WindowOptions, component::TitleBar,
-    point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, DisplayId, WeakEntity, Window,
+    WindowOptions, component::TitleBar, point, px, size,
 };
+use time::{OffsetDateTime, UtcOffset};
 
 use sticky_memo_domain::{
-    MIN_STICKY_HEIGHT, MIN_STICKY_WIDTH, Note, NoteFilter, NoteId, NotePatch, StickyColor,
-    WindowBounds, clamp_bounds_to_monitors,
+    MIN_STICKY_HEIGHT, MIN_STICKY_WIDTH, MonitorRect, Note, NoteFilter, NoteId, NotePatch,
+    StickyColor, WindowBounds, clamp_bounds_to_monitors,
 };
 use sticky_memo_platform::{
     AutoStart, DesktopBridge, OsAutoStart, PlatformEvent, active_monitors, set_window_always_on_top,
@@ -21,7 +22,14 @@ use sticky_memo_storage::{NoteRepository, SqliteNoteRepository, StorageError, St
 
 use crate::{hub_view::NoteHubView, sticky_view::StickyNoteView};
 
-const WELCOME: &str = "# Sticky Memo\n\n- [ ] 새 스티키 메모 열기 (⌘N / Ctrl+N)\n- [ ] 미리보기에서 체크박스 클릭 (⌘E)\n- [x] SQLite 자동저장 켜짐";
+/// 현재 운영체제의 기본 보조 키로 단축키를 표시합니다.
+pub(crate) fn shortcut_label(key: char) -> String {
+    #[cfg(target_os = "macos")]
+    let modifier = "⌘";
+    #[cfg(not(target_os = "macos"))]
+    let modifier = "Ctrl+";
+    format!("{modifier}{key}")
+}
 
 /// 삭제한 메모까지 포함해 저장소가 비어 있을 때만 환영 메모를 생성합니다.
 fn seed_welcome(repo: &impl NoteRepository) -> Result<Option<Note>, StorageError> {
@@ -33,7 +41,10 @@ fn seed_welcome(repo: &impl NoteRepository) -> Result<Option<Note>, StorageError
         return Ok(None);
     }
     repo.create(&Note::new(
-        WELCOME,
+        format!(
+            "# Sticky Memo\n\n- [ ] 새 메모 ({})\n- [ ] 미리보기 ({})에서 체크박스 클릭\n- [x] 자동 저장 켜짐",
+            shortcut_label('N'), shortcut_label('E')
+        ),
         StickyColor::default(),
         SystemTime::now().into(),
     ))
@@ -52,6 +63,29 @@ enum OpenMode {
     All,
 }
 
+struct StickyWindow {
+    handle: AnyWindowHandle,
+    view: WeakEntity<StickyNoteView>,
+}
+
+/// 논리 좌표로 복원 위치를 보정하고 창 중심이 놓일 디스플레이를 선택합니다.
+fn restore_bounds(
+    bounds: WindowBounds,
+    displays: &[(DisplayId, MonitorRect)],
+) -> (WindowBounds, Option<DisplayId>) {
+    if displays.is_empty() {
+        return (clamp_bounds_to_monitors(bounds, &active_monitors()), None);
+    }
+    let monitors = displays.iter().map(|(_, rect)| *rect).collect::<Vec<_>>();
+    let bounds = clamp_bounds_to_monitors(bounds, &monitors);
+    let center_x = bounds.x.unwrap_or_default() + bounds.width / 2.0;
+    let center_y = bounds.y.unwrap_or_default() + bounds.height / 2.0;
+    let display = displays
+        .iter()
+        .find(|(_, rect)| rect.contains_point(center_x, center_y));
+    (bounds, display.map(|(id, _)| *id))
+}
+
 /// 메모와 검색 결과를 관리하고 창 상태를 저장소와 동기화합니다.
 pub(crate) struct AppStore {
     repo: SqliteNoteRepository,
@@ -60,14 +94,15 @@ pub(crate) struct AppStore {
     results: Option<Vec<Note>>,
     filter: NoteFilter,
     hub_window: Option<AnyWindowHandle>,
-    open_sticky_windows: HashMap<NoteId, AnyWindowHandle>,
+    open_sticky_windows: HashMap<NoteId, StickyWindow>,
     opening: HashSet<WindowTarget>,
     auto_start: OsAutoStart,
     auto_start_enabled: bool,
     storage_mode: StorageMode,
     db_path: PathBuf,
     bridge: DesktopBridge,
-    last_error: Option<String>,
+    last_error: Option<&'static str>,
+    local_offset: UtcOffset,
 }
 
 impl fmt::Debug for AppStore {
@@ -88,6 +123,7 @@ impl AppStore {
         db_path: PathBuf,
         auto_start: OsAutoStart,
         bridge: DesktopBridge,
+        local_offset: UtcOffset,
     ) -> Self {
         let filter = NoteFilter::default();
         let notes = repo.list(&filter).inspect_err(
@@ -96,11 +132,13 @@ impl AppStore {
         let enabled = auto_start
             .is_enabled()
             .inspect_err(|error| tracing::error!(%error, "자동 실행 설정 조회 실패"));
-        let last_error = notes
-            .as_ref()
-            .err()
-            .map(ToString::to_string)
-            .or_else(|| enabled.as_ref().err().map(ToString::to_string));
+        let last_error = if notes.is_err() {
+            Some("메모 목록을 불러오지 못했습니다.")
+        } else if enabled.is_err() {
+            Some("자동 실행 설정을 확인하지 못했습니다.")
+        } else {
+            None
+        };
         Self {
             repo,
             notes: notes.unwrap_or_default(),
@@ -115,6 +153,20 @@ impl AppStore {
             db_path,
             bridge,
             last_error,
+            local_offset,
+        }
+    }
+
+    /// 상대 날짜 표시에 사용할 현지 시각을 반환합니다.
+    pub(crate) fn now_local(&self) -> OffsetDateTime {
+        #[cfg(target_os = "windows")]
+        {
+            OffsetDateTime::now_local()
+                .unwrap_or_else(|_| OffsetDateTime::now_utc().to_offset(self.local_offset))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            OffsetDateTime::now_utc().to_offset(self.local_offset)
         }
     }
 
@@ -149,8 +201,8 @@ impl AppStore {
     }
 
     /// 허브에 표시할 마지막 오류 메시지를 반환합니다.
-    pub(crate) fn last_error(&self) -> Option<&str> {
-        self.last_error.as_deref()
+    pub(crate) fn last_error(&self) -> Option<&'static str> {
+        self.last_error
     }
 
     /// 메모 창이 열려 있는지 확인합니다.
@@ -160,9 +212,20 @@ impl AppStore {
 
     /// 오류를 기록하고 허브에 표시할 메시지를 갱신합니다.
     pub(crate) fn report(&mut self, error: impl fmt::Display, cx: &mut Context<'_, Self>) {
-        tracing::error!(%error, db = %self.db_path.display());
-        self.last_error = Some(error.to_string());
+        self.set_error(error, "작업을 완료하지 못했습니다.");
         cx.notify();
+    }
+
+    fn set_error(&mut self, error: impl fmt::Display, message: &'static str) {
+        tracing::error!(%error, db = %self.db_path.display());
+        self.last_error = Some(message);
+    }
+
+    /// 이전 오류를 해제하고 허브를 갱신합니다.
+    pub(crate) fn clear_error(&mut self, cx: &mut Context<'_, Self>) {
+        if self.last_error.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// 기본 필터에서는 전체 목록을 재사용하고 조건이 있을 때만 저장소를 조회합니다.
@@ -174,40 +237,51 @@ impl AppStore {
     }
 
     /// 조회에 실패하면 이전 검색 결과를 비우고 오류를 보고합니다.
-    fn refresh(&mut self, cx: &mut Context<'_, Self>) {
-        if let Err(error) = self.load_results() {
-            self.results = Some(Vec::new());
-            self.report(error, cx);
+    fn refresh(&mut self) {
+        match self.load_results() {
+            Ok(()) => self.last_error = None,
+            Err(error) => {
+                self.results = Some(Vec::new());
+                self.set_error(error, "메모를 검색하지 못했습니다.");
+            }
         }
-        cx.notify();
     }
 
     /// 저장한 메모를 목록 맨 앞으로 옮기고 검색 결과를 갱신합니다.
-    fn record(&mut self, note: Note, cx: &mut Context<'_, Self>) {
+    fn record(&mut self, note: Note) {
         self.notes.retain(|n| n.id != note.id);
         self.notes.insert(0, note);
-        self.refresh(cx);
+        self.refresh();
     }
 
-    /// 변경 사항을 저장하고 성공한 경우에만 메모 목록에 반영합니다.
-    fn save(&mut self, id: NoteId, patch: &NotePatch, cx: &mut Context<'_, Self>) -> bool {
+    /// 저장에 성공한 변경만 목록에 반영합니다. 화면 갱신은 호출자가 요청합니다.
+    fn persist(&mut self, id: NoteId, patch: &NotePatch) -> bool {
         match self.repo.update(id, patch, SystemTime::now().into()) {
             Ok(note) => {
-                self.record(note, cx);
+                self.record(note);
                 true
             }
             Err(error) => {
-                self.report(error, cx);
+                self.set_error(error, "저장하지 못했습니다.");
                 false
             }
         }
+    }
+
+    fn save(&mut self, id: NoteId, patch: &NotePatch, cx: &mut Context<'_, Self>) -> bool {
+        let saved = self.persist(id, patch);
+        cx.notify();
+        saved
     }
 
     /// 첫 실행 시 환영 메모를 생성해 목록에 반영합니다.
     pub(crate) fn seed_welcome_note_if_empty(&mut self, cx: &mut Context<'_, Self>) {
         if self.notes.is_empty() {
             match seed_welcome(&self.repo) {
-                Ok(Some(note)) => self.record(note, cx),
+                Ok(Some(note)) => {
+                    self.record(note);
+                    cx.notify();
+                }
                 Ok(None) => (),
                 Err(error) => self.report(error, cx),
             }
@@ -217,7 +291,8 @@ impl AppStore {
     /// 검색어를 변경하고 허브 목록을 갱신합니다.
     pub(crate) fn set_search(&mut self, query: String, cx: &mut Context<'_, Self>) {
         self.filter.search = query;
-        self.refresh(cx);
+        self.refresh();
+        cx.notify();
     }
 
     /// 색상 조건을 변경하고 허브 목록을 갱신합니다.
@@ -227,7 +302,8 @@ impl AppStore {
         cx: &mut Context<'_, Self>,
     ) {
         self.filter.color = color;
-        self.refresh(cx);
+        self.refresh();
+        cx.notify();
     }
 
     /// 열린 메모 창과 생성 중인 메모 창의 수에 따라 위치를 조정해 새 메모를 엽니다.
@@ -246,8 +322,9 @@ impl AppStore {
         match self.repo.create(&note) {
             Ok(created) => {
                 let id = created.id;
-                self.record(created, cx);
-                self.open_note_window(id, cx);
+                self.record(created);
+                cx.notify();
+                self.open_sticky_window(id, cx);
             }
             Err(error) => self.report(error, cx),
         }
@@ -288,14 +365,36 @@ impl AppStore {
     }
 
     /// 기존 메모 창을 활성화하거나 현재 모니터에 맞게 위치를 조정해 엽니다.
-    pub(crate) fn open_note_window(&mut self, id: NoteId, cx: &mut Context<'_, Self>) {
+    pub(crate) fn open_sticky_window(&mut self, id: NoteId, cx: &mut Context<'_, Self>) {
         let Some(note) = self.note(id) else { return };
-        let bounds = clamp_bounds_to_monitors(note.bounds, &active_monitors());
+        let bounds = note.bounds;
         let target = WindowTarget::Sticky(id);
-        if !self.begin_open(target, self.open_sticky_windows.get(&id).copied(), cx) {
+        if !self.begin_open(
+            target,
+            self.open_sticky_windows.get(&id).map(|entry| entry.handle),
+            cx,
+        ) {
             return;
         }
+        let displays = cx
+            .displays()
+            .into_iter()
+            .map(|display| {
+                let area = display.visible_bounds();
+                (
+                    display.id(),
+                    MonitorRect {
+                        x: area.origin.x.into(),
+                        y: area.origin.y.into(),
+                        width: area.size.width.into(),
+                        height: area.size.height.into(),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        let (bounds, display_id) = restore_bounds(bounds, &displays);
         let options = WindowOptions {
+            display_id,
             window_bounds: Some(gpui_kit::WindowBounds::Windowed(Bounds::new(
                 point(
                     px(bounds.x.unwrap_or_default()),
@@ -308,6 +407,7 @@ impl AppStore {
         };
         let store = cx.entity();
         let task = gpui_kit::open_window(options, cx, move |window, cx| {
+            let view = cx.new(|cx| StickyNoteView::new(store.clone(), id, window, cx));
             store.update(cx, |store, cx| {
                 store.opening.remove(&target);
                 let Some(note) = store.note(id) else {
@@ -316,7 +416,13 @@ impl AppStore {
                 };
                 let pinned = note.always_on_top;
                 let changed = !note.is_open || note.bounds != bounds;
-                store.open_sticky_windows.insert(id, window.window_handle());
+                store.open_sticky_windows.insert(
+                    id,
+                    StickyWindow {
+                        handle: window.window_handle(),
+                        view: view.downgrade(),
+                    },
+                );
                 if changed {
                     store.save(
                         id,
@@ -333,7 +439,7 @@ impl AppStore {
                 }
                 cx.notify();
             });
-            cx.new(|cx| StickyNoteView::new(store, id, window, cx))
+            view
         });
         Self::watch_open(target, task, cx);
     }
@@ -350,7 +456,7 @@ impl AppStore {
 
     fn open_notes(&mut self, mode: OpenMode, cx: &mut Context<'_, Self>) {
         for id in self.ids_to_open(mode) {
-            self.open_note_window(id, cx);
+            self.open_sticky_window(id, cx);
         }
     }
 
@@ -384,66 +490,108 @@ impl AppStore {
         Self::watch_open(WindowTarget::Hub, task, cx);
     }
 
-    /// 열린 창 목록에 남아 있는 메모의 최종 위치와 닫힘 상태를 저장합니다.
-    pub(crate) fn on_sticky_window_closed(
+    /// 닫힘 상태와 마지막 유효 좌표를 저장한 후에만 창 추적을 종료합니다.
+    pub(crate) fn close_sticky_window(
         &mut self,
         id: NoteId,
-        bounds: WindowBounds,
+        bounds: Option<WindowBounds>,
         cx: &mut Context<'_, Self>,
-    ) {
-        if self.open_sticky_windows.remove(&id).is_some() {
-            self.save(
-                id,
-                &NotePatch {
-                    is_open: Some(false),
-                    bounds: Some(bounds),
-                    ..Default::default()
-                },
-                cx,
-            );
+    ) -> bool {
+        if !self.open_sticky_windows.contains_key(&id) {
+            return true;
         }
+        let patch = NotePatch {
+            is_open: Some(false),
+            bounds,
+            ..Default::default()
+        };
+        if !self.save(id, &patch, cx) {
+            return false;
+        }
+        self.open_sticky_windows.remove(&id);
+        true
     }
 
-    /// 닫힌 허브 창의 핸들을 해제합니다.
-    pub(crate) fn on_hub_window_closed(&mut self, cx: &mut Context<'_, Self>) {
-        self.hub_window = None;
+    /// 창이 직접 제거된 경우에도 이전 창의 핸들을 정리합니다.
+    pub(crate) fn forget_window(&mut self, window: gpui_kit::WindowId, cx: &mut Context<'_, Self>) {
+        if self
+            .hub_window
+            .is_some_and(|handle| handle.window_id() == window)
+        {
+            self.hub_window = None;
+        }
+        self.open_sticky_windows
+            .retain(|_, entry| entry.handle.window_id() != window);
         cx.notify();
     }
 
-    /// 창 위치나 크기가 변경된 경우에만 저장합니다.
-    pub(crate) fn update_bounds(
+    /// 편집기의 변경 사항을 한 번에 저장하고 열림 상태를 유지합니다.
+    pub(crate) fn save_editor(
         &mut self,
         id: NoteId,
-        bounds: WindowBounds,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if self.note(id).is_some_and(|note| note.bounds != bounds) {
-            self.save(
-                id,
-                &NotePatch {
-                    bounds: Some(bounds),
-                    ..Default::default()
-                },
-                cx,
-            );
-        }
-    }
-
-    /// 메모 본문을 저장하고 성공 여부를 반환합니다.
-    pub(crate) fn update_body(
-        &mut self,
-        id: NoteId,
-        body: String,
-        cx: &mut Context<'_, Self>,
+        body: Option<String>,
+        bounds: Option<WindowBounds>,
     ) -> bool {
-        self.save(
+        let Some(note) = self.note(id) else {
+            self.set_error(StorageError::NoteNotFound(id), "저장하지 못했습니다.");
+            return false;
+        };
+        let body = body.filter(|body| *body != note.body);
+        let bounds = bounds.filter(|bounds| *bounds != note.bounds);
+        if body.is_none() && bounds.is_none() && note.is_open {
+            return true;
+        }
+        self.persist(
             id,
             &NotePatch {
-                body: Some(body),
+                body,
+                bounds,
+                is_open: Some(true),
                 ..Default::default()
             },
-            cx,
         )
+    }
+
+    /// 저장소를 다시 대여하지 않고 열린 편집기의 대기 중인 변경을 저장합니다.
+    fn flush_window(&mut self, id: NoteId, cx: &mut App) -> bool {
+        let Some(entry) = self.open_sticky_windows.get(&id) else {
+            return true;
+        };
+        let Some(view) = entry.view.upgrade() else {
+            self.open_sticky_windows.remove(&id);
+            return true;
+        };
+        view.update(cx, |view, cx| view.flush_editor(self, cx))
+    }
+
+    /// 한 창에서 실패해도 나머지 창의 저장을 계속합니다.
+    pub(crate) fn flush_all(&mut self, cx: &mut App) -> bool {
+        let windows = self
+            .open_sticky_windows
+            .iter()
+            .map(|(&id, entry)| (id, entry.handle))
+            .collect::<Vec<_>>();
+        let mut failed = None;
+        for (id, handle) in windows {
+            if !self.flush_window(id, cx) {
+                failed = Some(handle);
+            }
+        }
+        if let Some(handle) = failed {
+            self.last_error = Some("저장하지 못했습니다.");
+            if let Err(error) = handle.update(cx, |_, window, _| window.activate_window()) {
+                tracing::error!(%error, "저장에 실패한 메모 창을 활성화하지 못했습니다.");
+            }
+            return false;
+        }
+        true
+    }
+
+    /// 모든 편집기를 저장한 경우에만 앱을 종료합니다.
+    pub(crate) fn request_quit(&mut self, cx: &mut App) {
+        if self.flush_all(cx) {
+            cx.quit();
+        }
     }
 
     /// 메모 색상을 저장합니다.
@@ -489,18 +637,23 @@ impl AppStore {
 
     /// 메모를 소프트 삭제하고 열린 편집기 창을 닫습니다.
     pub(crate) fn soft_delete_note(&mut self, id: NoteId, cx: &mut Context<'_, Self>) {
+        if !self.flush_window(id, cx) {
+            return;
+        }
         if let Err(error) = self.repo.soft_delete(id, SystemTime::now().into()) {
-            self.report(error, cx);
+            self.set_error(error, "메모를 삭제하지 못했습니다.");
+            cx.notify();
             return;
         }
         self.notes.retain(|note| note.id != id);
-        if let Some(handle) = self.open_sticky_windows.remove(&id) {
+        if let Some(StickyWindow { handle, .. }) = self.open_sticky_windows.remove(&id) {
             // 삭제 버튼을 누른 창 자체의 이벤트 처리가 끝난 뒤 닫습니다.
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             });
         }
-        self.refresh(cx);
+        self.refresh();
+        cx.notify();
     }
 
     /// 자동 실행 설정을 전환하고 성공하면 화면에 반영합니다.
@@ -509,9 +662,13 @@ impl AppStore {
         match self.auto_start.set_enabled(enabled) {
             Ok(()) => {
                 self.auto_start_enabled = enabled;
+                self.clear_error(cx);
                 cx.notify();
             }
-            Err(error) => self.report(error, cx),
+            Err(error) => {
+                self.set_error(error, "자동 실행 설정을 변경하지 못했습니다.");
+                cx.notify();
+            }
         }
     }
 
@@ -520,10 +677,20 @@ impl AppStore {
         for event in self.bridge.poll_events() {
             match event {
                 PlatformEvent::NewNote => self.create_and_open_note(StickyColor::default(), cx),
-                PlatformEvent::ToggleHub => self.open_or_focus_hub(cx),
+                PlatformEvent::ShowHub => self.open_or_focus_hub(cx),
+                PlatformEvent::ToggleHub => {
+                    if let Some(handle) = self.hub_window.take()
+                        && handle
+                            .update(cx, |_, window, _| window.remove_window())
+                            .is_ok()
+                    {
+                        continue;
+                    }
+                    self.open_or_focus_hub(cx);
+                }
                 PlatformEvent::ShowAllNotes => self.open_notes(OpenMode::All, cx),
                 PlatformEvent::Quit => {
-                    cx.quit();
+                    self.request_quit(cx);
                     break;
                 }
             }
@@ -537,6 +704,85 @@ mod tests {
 
     use super::*;
 
+    fn test_store(repo: SqliteNoteRepository) -> AppStore {
+        AppStore::new(
+            repo,
+            StorageMode::Standard,
+            PathBuf::new(),
+            OsAutoStart::new("sticky-memo-test", PathBuf::new()),
+            DesktopBridge::inactive(),
+            UtcOffset::UTC,
+        )
+    }
+
+    #[test]
+    fn restored_center_selects_the_logical_display_after_clamping() {
+        let primary = MonitorRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let left = MonitorRect {
+            x: -1280.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 720.0,
+        };
+        let displays = [(DisplayId::new(1), primary), (DisplayId::new(2), left)];
+        let mut bounds = WindowBounds {
+            x: Some(-400.0),
+            y: Some(30.0),
+            ..WindowBounds::default()
+        };
+        assert_eq!(
+            restore_bounds(bounds, &displays),
+            (bounds, Some(displays[1].0))
+        );
+        bounds.x = Some(-80.0);
+        assert_eq!(
+            restore_bounds(bounds, &displays),
+            (bounds, Some(displays[0].0))
+        );
+        bounds.x = Some(-3000.0);
+        let (clamped, display) = restore_bounds(bounds, &displays);
+        assert_eq!(clamped.x, Some(0.0));
+        assert_eq!(display, Some(displays[0].0));
+    }
+
+    #[test]
+    fn failed_edit_keeps_saved_body_and_retry_preserves_open_state() -> anyhow::Result<()> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let note = seed_welcome(&repo)?.context("환영 메모가 없습니다.")?;
+        let mut store = test_store(repo);
+        let bounds = WindowBounds {
+            x: Some(-460.0),
+            y: Some(60.0),
+            ..WindowBounds::default()
+        };
+        let save = |store: &mut AppStore| {
+            store.save_editor(note.id, Some("마지막 편집".into()), Some(bounds))
+        };
+        store.repo.purge(note.id)?;
+        assert!(!save(&mut store));
+        assert_eq!(store.note(note.id), Some(&note));
+        assert_eq!(store.last_error(), Some("저장하지 못했습니다."));
+        store.repo.create(&note)?;
+        assert!(save(&mut store));
+        assert!(store.last_error().is_none());
+        let saved = store
+            .repo
+            .get(note.id)?
+            .context("저장한 메모가 없습니다.")?;
+        assert!(saved.is_open);
+        assert_eq!(saved.body, "마지막 편집");
+        assert_eq!(saved.bounds, bounds);
+        store.repo.soft_delete(note.id, OffsetDateTime::now_utc())?;
+        let restored = store.repo.restore(note.id, OffsetDateTime::now_utc())?;
+        assert_eq!(restored.body, saved.body);
+        Ok(())
+    }
+
     #[test]
     fn hub_filters_do_not_hide_editors_or_limit_restoration() -> anyhow::Result<()> {
         let repo = SqliteNoteRepository::open_in_memory()?;
@@ -544,13 +790,7 @@ mod tests {
         let mut closed = Note::new("회의록 정리", StickyColor::Mint, SystemTime::now().into());
         closed.is_open = false;
         repo.create(&closed)?;
-        let mut store = AppStore::new(
-            repo,
-            StorageMode::Standard,
-            PathBuf::new(),
-            OsAutoStart::new("sticky-memo-test", PathBuf::new()),
-            DesktopBridge::inactive(),
-        );
+        let mut store = test_store(repo);
         for query in ["회의", "회의록"] {
             store.filter.search = query.into();
             store.filter.color = Some(StickyColor::Mint);
@@ -569,6 +809,9 @@ mod tests {
         let repo = SqliteNoteRepository::open_in_memory()?;
         let note = seed_welcome(&repo)?.context("빈 저장소에 환영 메모가 생성되지 않았습니다")?;
         assert!(note.is_open);
+        assert!(note.body.contains(&shortcut_label('N')));
+        assert!(note.body.contains(&shortcut_label('E')));
+        assert!(note.body.contains("자동 저장 켜짐"));
         assert_eq!(note.checklist_stats().completed, 1);
         assert!(seed_welcome(&repo)?.is_none());
         repo.soft_delete(note.id, SystemTime::now().into())?;
