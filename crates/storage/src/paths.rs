@@ -1,5 +1,5 @@
 use std::{
-    env,
+    env, fs, io,
     path::{Path, PathBuf},
 };
 
@@ -27,47 +27,52 @@ pub struct AppDataPaths {
 ///
 /// # Errors
 ///
-/// 사용할 데이터 디렉터리를 결정할 수 없으면 [`StorageError`]를 반환합니다.
+/// 실행 파일이나 마커 조회에 실패하거나 데이터 디렉터리를 결정할 수 없으면 [`StorageError`]를 반환합니다.
 pub fn resolve_data_paths(portable_flag: bool) -> Result<AppDataPaths, StorageError> {
-    let exe = env::current_exe().ok();
     let env_dir = env::var_os("STICKY_MEMO_DATA_DIR").map(PathBuf::from);
     let project = ProjectDirs::from("com", "sticky-memo", "sticky-memo");
     resolve_data_paths_with(
         portable_flag,
-        exe.as_deref().and_then(Path::parent),
+        env::current_exe(),
         env_dir.as_deref(),
         project.as_ref().map(ProjectDirs::data_local_dir),
     )
 }
 
-pub(crate) fn resolve_data_paths_with(
+fn resolve_data_paths_with(
     portable_flag: bool,
-    exe_dir: Option<&Path>,
+    exe: io::Result<PathBuf>,
     env_dir: Option<&Path>,
     standard_dir: Option<&Path>,
 ) -> Result<AppDataPaths, StorageError> {
-    let exe_dir = exe_dir.filter(|p| !p.as_os_str().is_empty());
-    let (mode, data_dir) =
-        if portable_flag || exe_dir.is_some_and(|dir| dir.join(".portable").is_file()) {
-            (
-                StorageMode::Portable,
-                exe_dir
-                    .ok_or(StorageError::DataDirUnavailable)?
-                    .join("data"),
-            )
-        } else {
-            let dir = [env_dir, standard_dir]
-                .into_iter()
-                .flatten()
-                .find(|p| !p.as_os_str().is_empty())
-                .ok_or(StorageError::DataDirUnavailable)?;
-            (StorageMode::Standard, dir.to_owned())
-        };
+    let exe = exe?;
+    let exe_dir = exe
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or(StorageError::DataDirUnavailable)?;
+    let (mode, data_dir) = if portable_flag || has_portable_marker(exe_dir)? {
+        (StorageMode::Portable, exe_dir.join("data"))
+    } else {
+        let dir = [env_dir, standard_dir]
+            .into_iter()
+            .flatten()
+            .find(|p| !p.as_os_str().is_empty())
+            .ok_or(StorageError::DataDirUnavailable)?;
+        (StorageMode::Standard, dir.to_owned())
+    };
     Ok(AppDataPaths {
         mode,
         db_path: data_dir.join("sticky-memo.sqlite"),
         data_dir,
     })
+}
+
+fn has_portable_marker(dir: &Path) -> io::Result<bool> {
+    match fs::metadata(dir.join(".portable")) {
+        Ok(meta) => Ok(meta.is_file()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
 }
 
 #[cfg(test)]
@@ -79,7 +84,8 @@ mod tests {
         let dir = crate::TestTempDir::new();
         let exe = dir.path();
         let resolve = |flag, env| {
-            resolve_data_paths_with(flag, Some(exe), env, Some(Path::new("standard"))).unwrap()
+            resolve_data_paths_with(flag, Ok(exe.join("app")), env, Some(Path::new("standard")))
+                .unwrap()
         };
         let custom = Some(Path::new("custom"));
         assert_eq!(
@@ -97,10 +103,27 @@ mod tests {
     }
 
     #[test]
+    fn lookup_errors_never_select_another_database() {
+        let custom = Some(Path::new("custom"));
+        for flag in [false, true] {
+            let err = io::Error::from(io::ErrorKind::PermissionDenied);
+            assert!(matches!(
+                resolve_data_paths_with(flag, Err(err), custom, None),
+                Err(StorageError::Io(e)) if e.kind() == io::ErrorKind::PermissionDenied
+            ));
+        }
+        let file = Path::new("invalid\0dir");
+        assert!(matches!(
+            resolve_data_paths_with(false, Ok(file.join("app")), custom, None),
+            Err(StorageError::Io(_))
+        ));
+    }
+
+    #[test]
     fn missing_required_directory_is_an_error() {
         for (flag, env) in [(false, None), (true, Some(Path::new("custom")))] {
             assert!(matches!(
-                resolve_data_paths_with(flag, None, env, None),
+                resolve_data_paths_with(flag, Ok(PathBuf::from("app")), env, None),
                 Err(StorageError::DataDirUnavailable)
             ));
         }

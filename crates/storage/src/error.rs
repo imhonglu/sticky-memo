@@ -9,8 +9,15 @@ pub enum StorageError {
     Domain(#[from] DomainError),
     #[error("파일 입출력 오류: {0}")]
     Io(#[from] std::io::Error),
-    #[error("잘못된 시각 '{0}'")]
-    InvalidTimestamp(String),
+    #[error("잘못된 시각 '{value}': {reason}")]
+    InvalidTimestamp { value: String, reason: String },
+    #[error("지원하지 않는 스키마 버전입니다 (현재 {found}, 지원 {supported})")]
+    UnsupportedSchemaVersion { found: i64, supported: i64 },
+    #[error("저널 모드가 예상과 다릅니다 (예상 {expected}, 실제 {actual})")]
+    UnexpectedJournalMode {
+        expected: &'static str,
+        actual: String,
+    },
     #[error("데이터 디렉터리를 결정할 수 없습니다")]
     DataDirUnavailable,
     #[error("메모를 찾을 수 없습니다: {0}")]
