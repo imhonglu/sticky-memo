@@ -1,4 +1,4 @@
-//! Windows 실행 파일에 제품 이름과 파일 설명을 리소스로 포함합니다.
+//! Windows 실행 파일에 제품 이름, 파일 설명과 앱 아이콘을 리소스로 포함합니다.
 
 #![forbid(unsafe_code)]
 
@@ -6,7 +6,11 @@
 // https://doc.rust-lang.org/cargo/reference/build-scripts.html#inputs-to-the-build-script
 #[cfg(target_os = "windows")]
 fn main() -> std::io::Result<()> {
+    const ICON_PATH: &str = "../../packaging/icons/app.ico";
+    println!("cargo:rerun-if-changed={ICON_PATH}");
+
     let mut res = winresource::WindowsResource::new();
+    res.set_icon(ICON_PATH);
     res.set("ProductName", "Sticky Memo");
     res.set("FileDescription", "Windows Native GPUI Sticky Memo");
     res.compile()
