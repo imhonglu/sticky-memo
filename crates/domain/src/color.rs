@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::DomainError;
 
+/// 메모에 적용할 수 있는 색상을 정의합니다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StickyColor {
@@ -16,8 +17,8 @@ pub enum StickyColor {
     Graphite,
 }
 
-/// 각 필드는 알파 채널이 없는 0xRRGGBB 값이다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 메모의 각 요소에 사용할 색상을 알파 채널이 없는 `0xRRGGBB` 값으로 정의합니다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StickyPalette {
     pub background: u32,
     pub header: u32,
@@ -28,6 +29,7 @@ pub struct StickyPalette {
 }
 
 impl StickyColor {
+    /// 선택 가능한 모든 색상을 표시 순서대로 제공합니다.
     pub const ALL: [Self; 6] = [
         Self::Yellow,
         Self::Mint,
@@ -37,6 +39,7 @@ impl StickyColor {
         Self::Graphite,
     ];
 
+    /// 저장에 사용하는 색상 이름을 반환합니다.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Yellow => "yellow",
@@ -48,6 +51,7 @@ impl StickyColor {
         }
     }
 
+    /// 화면에 표시할 한국어 색상 이름을 반환합니다.
     pub fn label(self) -> &'static str {
         match self {
             Self::Yellow => "노랑",
@@ -59,10 +63,12 @@ impl StickyColor {
         }
     }
 
+    /// 어두운 배경을 사용하는지 확인합니다.
     pub const fn is_dark(self) -> bool {
         matches!(self, Self::Graphite)
     }
 
+    /// 이 색상에 대응하는 메모 팔레트를 반환합니다.
     pub const fn palette(self) -> StickyPalette {
         match self {
             Self::Yellow => StickyPalette {
@@ -70,7 +76,12 @@ impl StickyColor {
                 header: 0xFF_F0_B3,
                 border: 0xEB_DA_8E,
                 text: 0x2B_23_0A,
-                muted_text: 0x76_65_32_u32,
+                // https://rust-lang.github.io/rust-clippy/master/index.html#mistyped_literal_suffixes
+                #[expect(
+                    clippy::mistyped_literal_suffixes,
+                    reason = "_32는 RGB의 파란색 채널 값이므로 채널별 구분을 유지합니다."
+                )]
+                muted_text: 0x76_65_32,
                 swatch: 0xF3_C9_4E,
             },
             Self::Mint => StickyPalette {

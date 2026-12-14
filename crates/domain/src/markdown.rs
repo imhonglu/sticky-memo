@@ -2,7 +2,8 @@ use std::ops::Range;
 
 use crate::DomainError;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 체크리스트의 전체 항목 수와 완료한 항목 수를 나타냅니다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ChecklistStats {
     pub total: usize,
     pub completed: usize,
@@ -20,7 +21,7 @@ fn bullet_text(line: &str) -> Option<&str> {
     line.strip_prefix("- ").or_else(|| line.strip_prefix("* "))
 }
 
-/// 들여쓰기를 포함한 줄 시작점 기준으로 마커의 바이트 위치를 계산한다.
+/// 들여쓰기를 포함한 줄 시작점 기준으로 마커의 바이트 위치를 계산합니다.
 fn task(line: &str) -> Option<(usize, bool)> {
     let text = bullet_text(line.trim_start())?;
     let (marker, rest) = text.split_at_checked(3)?;
@@ -31,14 +32,17 @@ fn task(line: &str) -> Option<(usize, bool)> {
 }
 
 fn summarize(text: &str, limit: usize) -> String {
-    text.split_whitespace()
+    let mut summary = text
+        .split_whitespace()
         .flat_map(|word| word.chars().chain([' ']))
         .take(limit)
-        .collect::<String>()
-        .trim_end()
-        .to_owned()
+        .collect::<String>();
+    let trimmed_len = summary.trim_end().len();
+    summary.truncate(trimmed_len);
+    summary
 }
 
+/// 첫 번째 비어 있지 않은 줄에서 마크다운 접두어를 제거하고 최대 48자의 제목을 추출합니다.
 pub fn derive_title(body: &str) -> String {
     let line = body.trim_start().lines().next().unwrap_or_default();
     let text = if let Some((start, _)) = task(line) {
@@ -61,17 +65,16 @@ pub fn derive_title(body: &str) -> String {
     }
 }
 
+/// 제목 줄 다음의 내용을 최대 `max_chars`자로 요약합니다.
 pub fn derive_preview(body: &str, max_chars: usize) -> String {
     body.trim_start()
         .split_once('\n')
         .map_or_else(String::new, |(_, rest)| summarize(rest, max_chars))
 }
 
+/// 본문에서 체크리스트 항목 수와 완료한 항목 수를 집계합니다.
 pub fn checklist_stats(body: &str) -> ChecklistStats {
-    let mut stats = ChecklistStats {
-        total: 0,
-        completed: 0,
-    };
+    let mut stats = ChecklistStats::default();
     for (_, checked) in body.lines().filter_map(task) {
         stats.total += 1;
         stats.completed += usize::from(checked);
@@ -79,7 +82,12 @@ pub fn checklist_stats(body: &str) -> ChecklistStats {
     stats
 }
 
-/// 마커의 UTF-8 바이트 범위와 현재 내용을 모두 확인한 뒤 교체한다.
+/// 지정한 UTF-8 바이트 범위의 체크박스를 `checked` 상태로 변경한 본문을 반환합니다.
+///
+/// # Errors
+///
+/// 범위가 유효하지 않거나 체크박스 마커와 정확히 일치하지 않으면
+/// [`DomainError::InvalidTaskMarkerRange`]를 반환합니다.
 pub fn apply_task_toggle(
     body: &str,
     marker_range: Range<usize>,
@@ -100,7 +108,7 @@ pub fn apply_task_toggle(
     Ok(result)
 }
 
-/// 줄 번호는 0부터 시작하며 원본의 CRLF와 들여쓰기를 보존한다.
+/// CRLF와 들여쓰기를 보존하면서 0부터 세는 줄 번호에 해당하는 체크박스 상태를 반전합니다.
 pub fn toggle_checklist_line(body: &str, line_index: usize) -> Option<String> {
     let mut offset = 0;
     for (index, line) in body.split_inclusive('\n').enumerate() {
@@ -134,6 +142,7 @@ mod tests {
     #[test]
     fn preview_skips_title_and_counts_unicode_scalars() {
         let body = " \r\n제목\r\n  한글\t 🙂\n다음";
+        assert_eq!(derive_preview(body, 3), "한글");
         assert_eq!(derive_preview(body, 4), "한글 🙂");
         assert_eq!(derive_preview(body, 0), "");
         assert_eq!(derive_preview("제목", 30), "");
@@ -141,6 +150,7 @@ mod tests {
 
     #[test]
     fn stats_and_line_toggle_share_task_rules() {
+        assert_eq!(checklist_stats("일반 문장"), ChecklistStats::default());
         let body = "한글\r\n  * [X] 일\r\n- [ ] 이\n* [x] 삼\n- [x]오류";
         assert_eq!(
             checklist_stats(body),

@@ -1,3 +1,4 @@
+/// 메모 데이터의 형식이나 범위가 잘못된 경우를 나타냅니다.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DomainError {
     #[error("잘못된 메모 ID '{0}'")]

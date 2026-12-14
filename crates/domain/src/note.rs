@@ -6,14 +6,17 @@ use uuid::Uuid;
 
 use crate::{ChecklistStats, DomainError, StickyColor, WindowBounds, markdown};
 
+/// UUID로 메모를 식별합니다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct NoteId(Uuid);
 
 impl NoteId {
+    /// UUID v7을 사용해 새 메모 식별자를 생성합니다.
     pub fn new() -> Self {
         Self(Uuid::now_v7())
     }
 
+    /// 메모 식별자의 UUID 값을 반환합니다.
     pub fn as_uuid(&self) -> Uuid {
         self.0
     }
@@ -41,6 +44,7 @@ impl FromStr for NoteId {
     }
 }
 
+/// 메모 본문과 창 상태, 생성·수정·삭제 시각을 보관합니다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Note {
     pub id: NoteId,
@@ -55,6 +59,7 @@ pub struct Note {
 }
 
 impl Note {
+    /// 지정한 본문과 색상으로 열린 상태의 메모를 생성합니다.
     pub fn new(body: impl Into<String>, color: StickyColor, now: OffsetDateTime) -> Self {
         Self {
             id: NoteId::new(),
@@ -69,25 +74,29 @@ impl Note {
         }
     }
 
+    /// 현재 본문에서 메모 제목을 추출합니다.
     pub fn title(&self) -> String {
         markdown::derive_title(&self.body)
     }
 
-    /// 목록 미리보기는 최대 120자로 제한한다.
+    /// 목록 미리보기는 최대 120자로 제한합니다.
     pub fn preview(&self) -> String {
         markdown::derive_preview(&self.body, 120)
     }
 
+    /// 현재 본문의 체크리스트 진행 상황을 집계합니다.
     pub fn checklist_stats(&self) -> ChecklistStats {
         markdown::checklist_stats(&self.body)
     }
 
+    /// 메모가 삭제 상태인지 확인합니다.
     pub fn is_deleted(&self) -> bool {
         self.deleted_at.is_some()
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// 메모 목록을 조회할 때 적용할 조건을 지정합니다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct NoteFilter {
     pub search: String,
     pub include_deleted: bool,
@@ -95,6 +104,7 @@ pub struct NoteFilter {
     pub color: Option<StickyColor>,
 }
 
+/// 메모에서 변경할 필드만 지정합니다.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NotePatch {
     pub body: Option<String>,

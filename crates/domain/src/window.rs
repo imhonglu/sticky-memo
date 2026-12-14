@@ -1,10 +1,15 @@
 use serde::{Deserialize, Serialize};
 
+/// 메모 창의 최소 너비를 정의합니다.
 pub const MIN_STICKY_WIDTH: f32 = 240.0;
+/// 메모 창의 최소 높이를 정의합니다.
 pub const MIN_STICKY_HEIGHT: f32 = 220.0;
+/// 메모 창의 기본 너비를 정의합니다.
 pub const DEFAULT_STICKY_WIDTH: f32 = 320.0;
+/// 메모 창의 기본 높이를 정의합니다.
 pub const DEFAULT_STICKY_HEIGHT: f32 = 360.0;
 
+/// 메모 창의 위치와 크기를 나타냅니다.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WindowBounds {
     pub x: Option<f32>,
@@ -25,6 +30,7 @@ impl Default for WindowBounds {
 }
 
 impl WindowBounds {
+    /// 유한하지 않은 좌표를 제거하고 창 크기를 기본값과 최소 크기 기준에 따라 보정합니다.
     #[must_use]
     pub fn sanitized(self) -> Self {
         Self {
@@ -44,6 +50,7 @@ impl WindowBounds {
     }
 }
 
+/// 모니터가 차지하는 직사각형 영역을 나타냅니다.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MonitorRect {
     pub x: f32,
@@ -62,10 +69,12 @@ impl MonitorRect {
             && (self.y + self.height).is_finite()
     }
 
+    /// 오른쪽과 아래쪽 경계를 제외한 영역에 점이 포함되는지 확인합니다.
     pub fn contains_point(self, x: f32, y: f32) -> bool {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 
+    /// 두 영역의 교집합 면적을 계산하며 유효하지 않은 영역이 있으면 0을 반환합니다.
     pub fn intersection_area(self, other: Self) -> f32 {
         if !self.is_valid() || !other.is_valid() {
             return 0.0;
@@ -81,7 +90,7 @@ impl MonitorRect {
     }
 }
 
-/// 제목 표시줄을 잡을 수 있는 위치는 유지하고, 복구가 필요하면 첫 유효 화면을 사용한다.
+/// 제목 표시줄을 잡을 수 있는 위치는 유지하고, 복구가 필요하면 첫 유효 화면을 사용합니다.
 pub fn clamp_bounds_to_monitors(bounds: WindowBounds, monitors: &[MonitorRect]) -> WindowBounds {
     let bounds = bounds.sanitized();
     let mut screens = monitors.iter().copied().filter(|screen| screen.is_valid());

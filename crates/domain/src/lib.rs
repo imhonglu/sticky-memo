@@ -1,10 +1,12 @@
+//! 메모 모델과 마크다운 요약, 체크리스트 처리, 창 위치 복원 규칙을 정의합니다.
+
 #![forbid(unsafe_code)]
 
-pub mod color;
-pub mod error;
-pub mod markdown;
-pub mod note;
-pub mod window;
+mod color;
+mod error;
+mod markdown;
+mod note;
+mod window;
 
 pub use color::{StickyColor, StickyPalette};
 pub use error::DomainError;
