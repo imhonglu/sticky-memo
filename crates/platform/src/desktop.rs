@@ -14,7 +14,9 @@ use crate::PlatformError;
 pub enum PlatformEvent {
     /// 새 메모 생성을 요청합니다.
     NewNote,
-    /// 전체 목록의 표시 상태 전환을 요청합니다.
+    /// 허브 창을 열거나 앞으로 가져오도록 요청합니다.
+    ShowHub,
+    /// 허브 창의 표시 상태 전환을 요청합니다.
     ToggleHub,
     /// 모든 메모 표시를 요청합니다.
     ShowAllNotes,
@@ -22,12 +24,18 @@ pub enum PlatformEvent {
     Quit,
 }
 
-/// 새 메모와 전체 목록에 사용할 전역 단축키를 지정합니다.
+const TRAY_ITEMS: [(&str, PlatformEvent); 3] = [
+    ("새 메모", PlatformEvent::NewNote),
+    ("허브 창 열기", PlatformEvent::ShowHub),
+    ("종료", PlatformEvent::Quit),
+];
+
+/// 새 메모와 허브 창에 사용할 전역 단축키를 지정합니다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HotkeyConfig {
     /// 새 메모 생성 단축키를 지정합니다.
     pub new_note_label: &'static str,
-    /// 전체 목록 표시 전환 단축키를 지정합니다.
+    /// 허브 창 표시 전환 단축키를 지정합니다.
     pub toggle_hub_label: &'static str,
 }
 
@@ -37,6 +45,15 @@ impl Default for HotkeyConfig {
             new_note_label: "Ctrl+Alt+N",
             toggle_hub_label: "Ctrl+Alt+M",
         }
+    }
+}
+
+impl HotkeyConfig {
+    fn bindings(self) -> [(&'static str, PlatformEvent); 2] {
+        [
+            (self.new_note_label, PlatformEvent::NewNote),
+            (self.toggle_hub_label, PlatformEvent::ToggleHub),
+        ]
     }
 }
 
@@ -94,10 +111,7 @@ impl DesktopBridge {
         }
         match GlobalHotKeyManager::new() {
             Ok(manager) => {
-                for (label, event) in [
-                    (config.new_note_label, PlatformEvent::NewNote),
-                    (config.toggle_hub_label, PlatformEvent::ToggleHub),
-                ] {
+                for (label, event) in config.bindings() {
                     match register(&manager, label) {
                         Ok(id) => {
                             bridge.hotkey_events.insert(id, event);
@@ -120,12 +134,7 @@ impl DesktopBridge {
             .map_err(tray_error)?;
         let menu = Menu::new();
         let mut events = HashMap::new();
-        for (label, event) in [
-            ("새 스티키 메모", PlatformEvent::NewNote),
-            ("전체 목록 열기", PlatformEvent::ToggleHub),
-            ("모든 메모 보기", PlatformEvent::ShowAllNotes),
-            ("종료", PlatformEvent::Quit),
-        ] {
+        for (label, event) in TRAY_ITEMS {
             let item = MenuItem::new(label, true, None);
             menu.append(&item).map_err(tray_error)?;
             events.insert(item.id().clone(), event);
@@ -152,6 +161,9 @@ impl DesktopBridge {
     }
 
     /// 대기 중인 이벤트를 꺼내 한 번씩 반환합니다.
+    ///
+    /// 트레이 메뉴 이벤트를 먼저 수집한 뒤 전역 단축키 이벤트를 수집합니다.
+    /// 앱은 [`PlatformEvent::Quit`]을 수신하면 종료 절차를 우선 적용합니다.
     pub fn poll_events(&self) -> Vec<PlatformEvent> {
         let mut events = Vec::new();
         if self.is_tray_active() {
@@ -214,6 +226,7 @@ mod tests {
         assert!(!bridge.is_hotkey_active());
         let events = [
             PlatformEvent::NewNote,
+            PlatformEvent::ShowHub,
             PlatformEvent::ToggleHub,
             PlatformEvent::ShowAllNotes,
             PlatformEvent::Quit,
@@ -242,11 +255,15 @@ mod tests {
     #[test]
     fn default_shortcuts_match_note_and_hub_keys() {
         use global_hotkey::hotkey::{Code, Modifiers};
-        let config = HotkeyConfig::default();
-        for (label, code) in [
-            (config.new_note_label, Code::KeyN),
-            (config.toggle_hub_label, Code::KeyM),
-        ] {
+        assert!(TRAY_ITEMS.contains(&("허브 창 열기", PlatformEvent::ShowHub)));
+        let expected = [
+            (Code::KeyN, PlatformEvent::NewNote),
+            (Code::KeyM, PlatformEvent::ToggleHub),
+        ];
+        for ((label, event), (code, expected_event)) in
+            HotkeyConfig::default().bindings().into_iter().zip(expected)
+        {
+            assert_eq!(event, expected_event);
             let key = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), code);
             assert_eq!(label.parse::<HotKey>().unwrap().id(), key.id());
         }

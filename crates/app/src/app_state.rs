@@ -520,7 +520,7 @@ impl AppStore {
         for event in self.bridge.poll_events() {
             match event {
                 PlatformEvent::NewNote => self.create_and_open_note(StickyColor::default(), cx),
-                PlatformEvent::ToggleHub => self.open_or_focus_hub(cx),
+                PlatformEvent::ShowHub | PlatformEvent::ToggleHub => self.open_or_focus_hub(cx),
                 PlatformEvent::ShowAllNotes => self.open_notes(OpenMode::All, cx),
                 PlatformEvent::Quit => {
                     cx.quit();
