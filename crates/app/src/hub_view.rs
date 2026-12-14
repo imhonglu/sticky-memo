@@ -17,9 +17,38 @@ use sticky_memo_storage::StorageMode;
 
 use crate::{
     FocusSearch, NewStickyNote,
-    app_state::AppStore,
-    theme::{format_relative_time, sticky_theme},
+    app_state::{AppStore, shortcut_label},
+    theme::{open_indicator, sticky_theme},
 };
+
+/// 현재 시각의 시간대를 기준으로 수정 시각을 상대 시간이나 날짜로 표시합니다.
+fn format_relative_time(updated_at: OffsetDateTime, now: OffsetDateTime) -> String {
+    let elapsed = now - updated_at;
+    if elapsed.is_negative() {
+        return "방금 전".into();
+    }
+    let date = updated_at.to_offset(now.offset()).date();
+    if date == now.date() {
+        if elapsed.whole_minutes() == 0 {
+            "방금 전".into()
+        } else if elapsed.whole_hours() == 0 {
+            format!("{}분 전", elapsed.whole_minutes())
+        } else {
+            format!("{}시간 전", elapsed.whole_hours())
+        }
+    } else if Some(date) == now.date().previous_day() {
+        "어제".into()
+    } else if date.year() == now.year() {
+        format!("{}월 {}일", u8::from(date.month()), date.day())
+    } else {
+        format!(
+            "{}.{:02}.{:02}",
+            date.year(),
+            u8::from(date.month()),
+            date.day()
+        )
+    }
+}
 
 /// 메모 검색과 색상 필터를 제공하고 목록을 표시합니다.
 pub(crate) struct NoteHubView {
@@ -47,25 +76,19 @@ impl NoteHubView {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         window.set_window_title("Sticky Memo");
-        let query = store.read(cx).filter().search.clone();
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("메모 검색...")
-                .default_value(query)
+                .placeholder("메모 검색")
+                .default_value(&store.read(cx).filter().search)
         });
         let search = cx.subscribe(&search_input, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                let value = input.read(cx).value().to_string();
+                let value = input.read(cx).text().to_string();
                 this.store
                     .update(cx, |store, cx| store.set_search(value, cx));
             }
         });
         let changes = cx.observe(&store, |_, _, cx| cx.notify());
-        let closing = store.clone();
-        window.on_window_should_close(cx, move |_, cx| {
-            closing.update(cx, AppStore::on_hub_window_closed);
-            true
-        });
         let clock = cx.spawn(async move |view, cx| {
             loop {
                 cx.background_executor()
@@ -99,7 +122,7 @@ impl NoteHubView {
             .xsmall()
             .primary()
             .icon(IconName::Plus)
-            .tooltip("새 메모 (⌘N / Ctrl+N)")
+            .tooltip(format!("새 메모 ({})", shortcut_label('N')))
             .on_click(cx.listener(|this, _, _, cx| this.new_note(cx)))
     }
 
@@ -227,6 +250,28 @@ impl NoteHubView {
             )
     }
 
+    fn error_banner(error: &'static str, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        div()
+            .px_3()
+            .py_1()
+            .text_xs()
+            .bg(cx.theme().danger.opacity(0.08))
+            .text_color(cx.theme().danger)
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(div().flex_1().child(error))
+            .child(
+                Button::new("dismiss-error")
+                    .xsmall()
+                    .ghost()
+                    .label("닫기")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.store.update(cx, AppStore::clear_error);
+                    })),
+            )
+    }
+
     /// 메모 요약과 창 상태를 목록 카드로 표시합니다.
     fn card(
         note: &Note,
@@ -247,9 +292,9 @@ impl NoteHubView {
             .when(opened, |row| {
                 row.child(
                     div()
-                        .size(px(6.0))
+                        .size(px(8.0))
                         .rounded_full()
-                        .bg(sticky.swatch)
+                        .bg(open_indicator(sticky.swatch, cx.theme().background))
                         .flex_shrink_0(),
                 )
             })
@@ -281,7 +326,7 @@ impl NoteHubView {
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.store
-                    .update(cx, |store, cx| store.open_note_window(id, cx));
+                    .update(cx, |store, cx| store.open_sticky_window(id, cx));
             }))
             .child(title)
             .when(!preview.is_empty(), |card| {
@@ -312,7 +357,7 @@ impl NoteHubView {
             .ghost()
             .icon(IconName::Trash)
             .text_color(muted)
-            .tooltip("메모 삭제")
+            .tooltip("삭제")
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.store
                     .update(cx, |store, cx| store.soft_delete_note(id, cx));
@@ -340,7 +385,7 @@ impl Render for NoteHubView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let store = self.store.read(cx);
         let filtered = store.filter().color.is_some() || !store.filter().search.is_empty();
-        let now = OffsetDateTime::now_utc();
+        let now = store.now_local();
         let list = div()
             .id("notes")
             .flex_1()
@@ -358,16 +403,12 @@ impl Render for NoteHubView {
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
                         .child(if filtered {
-                            "조건에 맞는 메모가 없습니다"
+                            "조건에 맞는 메모가 없습니다."
                         } else {
-                            "아직 메모가 없습니다"
+                            "아직 메모가 없습니다."
                         })
                         .when(!filtered, |empty| {
-                            empty.child(
-                                Self::new_button("first-note", cx)
-                                    .small()
-                                    .label("새 메모 만들기"),
-                            )
+                            empty.child(Self::new_button("first-note", cx).small().label("새 메모"))
                         }),
                 )
             })
@@ -401,28 +442,78 @@ impl Render for NoteHubView {
                     .pb_2()
                     .gap_2p5()
                     .child(
-                        Input::new(&self.search_input)
-                            .small()
-                            .prefix(
-                                Icon::new(IconName::Search)
-                                    .xsmall()
-                                    .text_color(cx.theme().muted_foreground),
-                            )
-                            .cleanable(true),
+                        div()
+                            .id("search")
+                            .tooltip(|window, cx| {
+                                Tooltip::new(format!("메모 검색 ({})", shortcut_label('F')))
+                                    .build(window, cx)
+                            })
+                            .child(
+                                Input::new(&self.search_input)
+                                    .small()
+                                    .prefix(
+                                        Icon::new(IconName::Search)
+                                            .xsmall()
+                                            .text_color(cx.theme().muted_foreground),
+                                    )
+                                    .cleanable(true),
+                            ),
                     )
                     .child(self.filters(filtered, cx))
                     .child(list),
             )
             .when_some(store.last_error(), |root, error| {
-                root.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_xs()
-                        .bg(cx.theme().danger.opacity(0.08))
-                        .text_color(cx.theme().danger)
-                        .child(error.to_owned()),
-                )
+                root.child(Self::error_banner(error, cx))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use time::{Date, Duration, Month, UtcOffset};
+
+    use super::*;
+
+    #[test]
+    fn relative_time_uses_calendar_days_and_handles_clock_skew() {
+        let now = Date::from_calendar_date(2026, Month::January, 4)
+            .unwrap()
+            .with_hms(12, 0, 0)
+            .unwrap()
+            .assume_utc();
+        for (age, expected) in [
+            (Duration::hours(-1), "방금 전"),
+            (Duration::seconds(59), "방금 전"),
+            (Duration::minutes(1), "1분 전"),
+            (Duration::hours(2), "2시간 전"),
+            (Duration::hours(13), "어제"),
+            (Duration::days(2), "1월 2일"),
+            (Duration::days(365), "2025.01.04"),
+        ] {
+            assert_eq!(format_relative_time(now - age, now), expected);
+        }
+    }
+
+    #[test]
+    fn relative_time_uses_korean_midnight_even_at_new_year() {
+        let korea = UtcOffset::from_hms(9, 0, 0).unwrap();
+        for (month, day) in [(Month::July, 4), (Month::January, 1)] {
+            let now = Date::from_calendar_date(2026, month, day)
+                .unwrap()
+                .with_hms(0, 10, 0)
+                .unwrap()
+                .assume_offset(korea);
+            let updated = (now - Duration::minutes(20)).to_offset(UtcOffset::UTC);
+            assert_eq!(format_relative_time(updated, now), "어제");
+            let expected = if month == Month::January {
+                "2025.12.30"
+            } else {
+                "7월 2일"
+            };
+            assert_eq!(
+                format_relative_time(updated - Duration::days(1), now),
+                expected
+            );
+        }
     }
 }

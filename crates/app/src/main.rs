@@ -13,6 +13,7 @@ use std::{env, time::Duration};
 
 use anyhow::{Context as _, Result};
 use gpui_kit::{AppContext as _, KeyBinding, QuitMode};
+use time::UtcOffset;
 use tracing_subscriber::EnvFilter;
 
 use sticky_memo_platform::{
@@ -37,15 +38,16 @@ fn shortcuts() -> [(&'static str, Box<dyn gpui_kit::Action>); 4] {
 }
 
 fn main() -> Result<()> {
+    let local_offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
-    run().inspect_err(|error| tracing::error!("{error:#}"))
+    run(local_offset).inspect_err(|error| tracing::error!("{error:#}"))
 }
 
-fn run() -> Result<()> {
+fn run(local_offset: UtcOffset) -> Result<()> {
     let portable = env::args_os().skip(1).any(|arg| arg == "--portable");
     let paths = resolve_data_paths(portable).context("저장 경로 확인 실패")?;
     let guard = match SingleInstanceGuard::acquire("com.sticky-memo.app") {
@@ -57,10 +59,12 @@ fn run() -> Result<()> {
         Err(error) => return Err(error).context("단일 인스턴스 잠금 획득 실패"),
     };
     let repo = SqliteNoteRepository::open(&paths.db_path).context("메모 DB 열기 실패")?;
-    let auto_start = OsAutoStart::new(
-        "Sticky Memo",
-        env::current_exe().context("현재 실행 파일 경로 확인 실패")?,
-    );
+    let exe = env::current_exe().context("현재 실행 파일 경로 확인 실패")?;
+    let auto_start = if portable && !exe.with_file_name(".portable").is_file() {
+        OsAutoStart::with_args("Sticky Memo", vec!["--portable".into()])
+    } else {
+        OsAutoStart::new("Sticky Memo", exe)
+    };
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx| {
@@ -80,8 +84,32 @@ fn run() -> Result<()> {
             if bridge.is_tray_active() {
                 cx.set_quit_mode(QuitMode::Explicit);
             }
-            let store =
-                cx.new(|_| AppStore::new(repo, paths.mode, paths.db_path, auto_start, bridge));
+            let store = cx.new(|_| {
+                AppStore::new(
+                    repo,
+                    paths.mode,
+                    paths.db_path,
+                    auto_start,
+                    bridge,
+                    local_offset,
+                )
+            });
+            let windows = store.clone();
+            cx.on_window_closed(move |cx, id| {
+                // 허브 토글 중에는 저장소를 이미 갱신하고 있으므로 창 정리를 다음 차례로 미룹니다.
+                let windows = windows.clone();
+                cx.defer(move |cx| windows.update(cx, |store, cx| store.forget_window(id, cx)));
+            })
+            .detach();
+            let quitting = store.clone();
+            cx.on_app_quit(move |cx| {
+                // GPUI가 창을 해제하기 전에 동기 저장합니다. 이 단계에서는 종료를 취소할 수 없습니다.
+                quitting.update(cx, |store, cx| {
+                    store.flush_all(cx);
+                });
+                std::future::ready(())
+            })
+            .detach();
             store.update(cx, |store, cx| {
                 store.seed_welcome_note_if_empty(cx);
                 store.open_or_focus_hub(cx);
