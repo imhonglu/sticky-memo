@@ -35,4 +35,4 @@ pub use desktop::{DesktopBridge, PlatformEvent};
 pub use error::PlatformError;
 pub use hotkey::HotkeyConfig;
 pub use instance::SingleInstanceGuard;
-pub use window::{active_monitors, set_window_always_on_top};
+pub use window::{TopmostApplyOutcome, active_monitors, set_window_always_on_top};

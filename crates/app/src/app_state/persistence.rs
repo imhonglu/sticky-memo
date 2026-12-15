@@ -3,7 +3,7 @@
 use gpui_kit::{App, Context, Window};
 
 use sticky_memo_domain::{NoteId, NotePatch, StickyColor, WindowBounds};
-use sticky_memo_platform::{AutoStart, set_window_always_on_top};
+use sticky_memo_platform::{AutoStart, TopmostApplyOutcome, set_window_always_on_top};
 use sticky_memo_storage::{StorageError, UnsavedNoteRecovery, save_unsaved_recovery};
 
 use super::{
@@ -226,7 +226,7 @@ impl AppStore {
     /// 재시도해도 같은 상태가 되도록 고정 여부를 명시적으로 적용합니다.
     ///
     /// # Errors
-    /// 창 제어, 설정 저장 또는 복구에 실패하면 메모와 허브에 표시할 메시지를 반환합니다.
+    /// 창 제어·검증, 설정 저장 또는 복구에 실패하면 스티키 창과 허브 창에 표시할 메시지를 반환합니다.
     pub(crate) fn set_always_on_top(
         &mut self,
         id: NoteId,
@@ -234,10 +234,18 @@ impl AppStore {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Result<bool, &'static str> {
-        let result = self.change_pin(id, enabled, |value| {
-            set_window_always_on_top(window, value)
-                .inspect_err(|error| tracing::error!(%error, %id, value, "창 고정 적용 실패"))
-                .is_ok()
+        let result = self.change_pin(id, enabled, |requested| {
+            set_window_always_on_top(window, requested)
+                .inspect(|outcome| match outcome {
+                    TopmostApplyOutcome::Applied(_) => {}
+                    TopmostApplyOutcome::Mismatch { actual, .. } => {
+                        tracing::warn!(%id, requested, actual, "창 고정 상태 불일치");
+                    }
+                    TopmostApplyOutcome::Unverified { reason } => {
+                        tracing::warn!(%id, requested, %reason, "창 고정 상태 확인 실패");
+                    }
+                })
+                .map_err(|error| tracing::error!(%error, %id, requested, "창 고정 적용 실패"))
         });
         cx.notify();
         result
@@ -247,10 +255,10 @@ impl AppStore {
         &mut self,
         id: NoteId,
         enabled: bool,
-        apply: impl FnMut(bool) -> bool,
+        apply: impl FnMut(bool) -> Result<TopmostApplyOutcome, ()>,
     ) -> Result<bool, &'static str> {
         let kind = StoreErrorKind::Pin(id);
-        let Some(effective) = self.windows.effective_pinned(id) else {
+        let Some(current) = self.windows.effective_pin_state(id) else {
             return Err(self.set_error(kind, id, "고정할 메모 창을 찾지 못했습니다."));
         };
         let Some(note) = self.note(id) else {
@@ -261,7 +269,7 @@ impl AppStore {
             ));
         };
         let saved = note.always_on_top;
-        let outcome = apply_pin(saved, effective, enabled, apply, |value| {
+        let outcome = apply_pin(saved, current, enabled, apply, |value| {
             let patch = NotePatch {
                 always_on_top: Some(value),
                 ..Default::default()
@@ -271,7 +279,7 @@ impl AppStore {
                 .inspect_err(|error| tracing::error!(%error, %id, "창 고정 저장 실패"))
                 .is_ok()
         });
-        self.windows.set_effective_pinned(id, outcome.effective);
+        self.windows.set_effective_pin_state(id, outcome.effective);
         if let Some(failure) = outcome.failure {
             self.show_error(kind, failure.message());
             return Err(failure.message());
@@ -280,7 +288,7 @@ impl AppStore {
         if saved != enabled {
             self.refresh();
         }
-        Ok(outcome.effective)
+        Ok(outcome.effective.display())
     }
 
     /// 자동 실행 설정을 전환하고 성공하면 화면에 반영합니다.
@@ -308,6 +316,7 @@ impl AppStore {
 mod tests {
     use std::{env, fs, path::PathBuf};
 
+    use gpui_kit::{WeakEntity, WindowHandle, WindowId};
     use time::{OffsetDateTime, UtcOffset};
 
     use sticky_memo_domain::Note;
@@ -317,6 +326,8 @@ mod tests {
     };
 
     use super::*;
+    use crate::app_state::pin::{EffectivePinState, PinFailure};
+    use crate::sticky_view::StickyNoteView;
 
     const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
 
@@ -375,6 +386,57 @@ mod tests {
             UtcOffset::UTC,
         );
         Ok((dir, store, note.id))
+    }
+
+    #[test]
+    fn change_pin_keeps_unverified_rollback_visible_until_retry() -> anyhow::Result<()> {
+        let (_dir, mut store, id) = store_with_note()?;
+        let handle = WindowHandle::<StickyNoteView>::new(WindowId::from(1));
+        store
+            .windows
+            .register_sticky(id, handle.into(), WeakEntity::new_invalid());
+
+        store.show_error(StoreErrorKind::Pin(NoteId::new()), "다른 메모의 고정 오류");
+
+        // 다른 연결에서 메모를 삭제해 저장을 실패시키고 롤백 결과를 미확인 상태로 남깁니다.
+        let other = SqliteNoteRepository::open(&store.db_path)?;
+        other.soft_delete(id, NOW)?;
+        let mut calls = Vec::new();
+        let failed = store.change_pin(id, true, |value| {
+            calls.push(value);
+            Ok(if value {
+                TopmostApplyOutcome::Applied(value)
+            } else {
+                TopmostApplyOutcome::Unverified {
+                    reason: "재조회 실패".into(),
+                }
+            })
+        });
+        assert_eq!(calls, [true, false]);
+        assert_eq!(failed, Err(PinFailure::Rollback.message()));
+        assert_eq!(store.last_error(), failed.err());
+        assert_eq!(
+            store.windows.effective_pin_state(id),
+            Some(EffectivePinState::Unverified { display: true })
+        );
+        let note = store.note(id).unwrap();
+        assert!(!note.always_on_top);
+        assert!(store.effective_pinned(note));
+
+        other.restore(id, NOW)?;
+        let retry = store.change_pin(id, true, |value| {
+            calls.push(value);
+            Ok(TopmostApplyOutcome::Applied(value))
+        });
+        assert_eq!(calls, [true, false, true]);
+        assert_eq!(retry, Ok(true));
+        assert_eq!(store.last_error(), Some("다른 메모의 고정 오류"));
+        assert_eq!(
+            store.windows.effective_pin_state(id),
+            Some(EffectivePinState::Verified(true))
+        );
+        assert!(other.get(id)?.unwrap().always_on_top);
+        Ok(())
     }
 
     #[test]

@@ -92,7 +92,7 @@ impl AppStore {
                     window.remove_window();
                     return;
                 };
-                let pinned = note.always_on_top;
+                let saved_pin = note.always_on_top;
                 let changed = !note.is_open || note.bounds != bounds;
                 store
                     .windows
@@ -110,8 +110,11 @@ impl AppStore {
                 {
                     view.update(cx, |view, cx| view.open_save_failed(bounds, cx));
                 }
-                if pinned && let Err(message) = store.set_always_on_top(id, true, window, cx) {
-                    view.update(cx, |view, cx| view.pin_failed(true, message, cx));
+                // 복원도 일반 요청과 같은 경로에서 검증하고, 실패 시 저장된 설정으로 재시도합니다.
+                if saved_pin
+                    && let Err(message) = store.set_always_on_top(id, saved_pin, window, cx)
+                {
+                    view.update(cx, |view, cx| view.pin_failed(saved_pin, message, cx));
                 }
                 cx.notify();
             });
