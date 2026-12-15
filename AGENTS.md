@@ -20,12 +20,12 @@
 | `mise install` | `mise.lock` 기준 Rust 툴체인과 품질 도구 설치 |
 | `lefthook install` | Git 훅(`.git/hooks`) 연결 |
 | `mise run fix` | TOML·Rust 포맷과 Clippy 자동 수정 |
-| `mise run check` | `taplo` → `rustfmt` → `typos` → `clippy --locked`(`-D warnings`) → `rustdoc --locked`(`-D warnings`) → `cargo-deny` → `cargo-nextest --locked` 전체 검증 |
-| `mise run test` | `cargo-nextest`로 워크스페이스 테스트 실행 |
+| `mise run check` | `taplo` → `rustfmt` → `typos` → `clippy --locked`(`-D warnings`) → `cargo doc --locked`(`-D warnings`) → `cargo test --locked --doc` → `cargo-deny` → `cargo-nextest --locked` 전체 검증 |
+| `mise run test` | `cargo-nextest`로 워크스페이스 단위·통합 테스트 실행(doctest 제외) |
 | `mise run dev` | GPUI 데스크톱 앱 실행 |
 | `mise run update` | 품질 도구, `mise.lock`, `Cargo.lock` 갱신(Rust 툴체인은 MSRV와 함께 별도 갱신) |
 
-단일 크레이트만 빠르게 검증할 때는 `cargo nextest run -p <패키지명>`을 사용합니다(`sticky-memo-domain`, `sticky-memo-storage`, `sticky-memo-platform`, `sticky-memo-app`).
+단일 크레이트만 빠르게 검증할 때는 `cargo nextest run --locked -p <패키지명>`을 사용합니다(`sticky-memo-domain`, `sticky-memo-storage`, `sticky-memo-platform`, `sticky-memo-app`).
 
 ## 저장소 구조와 의존 방향
 
@@ -55,7 +55,7 @@ sticky-memo-app (crates/app)         GPUI(gpui-kit) 멀티 창 UI, 상태 조율
 - **오류 처리**: 라이브러리 크레이트(`domain`, `storage`, `platform`)는 `thiserror`로 구조화된 오류 열거형을 노출하고, 앱 경계(`app`)만 `anyhow::Result`를 사용합니다.
 - **패닉·출력 금지**: 프로덕션 코드에서 `unwrap()`, `expect()`, `panic!()`, `dbg!()`를 금지합니다([Cargo.toml](Cargo.toml)의 `[workspace.lints.clippy]`). [clippy.toml](clippy.toml)에 따라 테스트 코드에서만 `expect()`, `unwrap()`, `panic!()`을 허용합니다. `dbg!()`는 테스트에서도 금지합니다. `println!()` 대신 `tracing`으로 기록하며, Cargo와 통신하는 빌드 스크립트(`crates/app/build.rs`)의 출력만 예외로 둡니다.
 - **`unsafe` 경계**: `domain`, `storage`, `app`은 `#![forbid(unsafe_code)]`를 유지합니다. `platform`의 Win32 FFI 지점에만 `#[expect(unsafe_code, reason = "...")]`와 `// SAFETY:` 주석을 함께 기재해 허용합니다.
-- **린트 예외·공개 계약**: `#[allow(...)]` 대신 `#[expect(..., reason = "...")]`를 사용합니다. 모든 공개 타입은 `Debug`를 구현하고(`C-DEBUG`), 공개 크레이트·타입·함수에 간결한 `rustdoc`과 일관된 주석 문체(`~합니다.`)를 유지합니다.
+- **린트 예외·공개 계약**: `#[allow(...)]` 대신 `#[expect(..., reason = "...")]`를 사용합니다. 모든 공개 타입은 `Debug`를 구현하고(`C-DEBUG`), 라이브러리 크레이트(`domain`, `storage`, `platform`)는 `#![warn(missing_docs)]` 아래 공개 타입·함수·필드·열거형 변형에 간결한 `rustdoc`과 일관된 주석 문체(`~합니다.`)를 유지합니다.
 - **macOS 개발 빌드**: 루트 [Cargo.toml](Cargo.toml)에서 활성화한 `gpui-kit`의 `gpui-pre` 피처가 `runtime_shaders`를 켜므로, 별도 직접 의존성 없이 Xcode 미설치 macOS에서도 빌드됩니다.
 
 검사 및 릴리스 설정 정본은 [Cargo.toml](Cargo.toml), [rustfmt.toml](rustfmt.toml), [clippy.toml](clippy.toml), [deny.toml](deny.toml), [taplo.toml](taplo.toml), [typos.toml](typos.toml), [lefthook.yml](lefthook.yml), [cliff.toml](cliff.toml), [.gitattributes](.gitattributes)입니다.

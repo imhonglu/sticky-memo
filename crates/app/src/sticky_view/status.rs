@@ -5,7 +5,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     text::TaskToggleEvent,
 };
-use gpui_kit::{Context, Div, Window, assets::IconName, div, prelude::*, px};
+use gpui_kit::{Div, Window, assets::IconName, div, prelude::*, px};
 
 use sticky_memo_domain::{ChecklistStats, StickyColor};
 

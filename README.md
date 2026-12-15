@@ -36,7 +36,7 @@ lefthook install
 ### 3. 전체 검사 및 앱 실행
 
 ```sh
-mise run check   # taplo → rustfmt → typos → clippy --locked → rustdoc --locked → cargo-deny → cargo-nextest --locked
+mise run check   # taplo → rustfmt → typos → clippy --locked → cargo doc --locked → cargo test --locked --doc → cargo-deny → cargo-nextest --locked
 mise run dev     # GPUI 데스크톱 앱 실행
 ```
 

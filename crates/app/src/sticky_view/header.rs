@@ -5,7 +5,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     popover::Popover,
 };
-use gpui_kit::{Anchor, Context, assets::IconName, div, prelude::*, px, transparent_black};
+use gpui_kit::{Anchor, assets::IconName, div, prelude::*, px, transparent_black};
 
 use sticky_memo_domain::StickyColor;
 

@@ -10,10 +10,7 @@ use gpui_kit::component::{
     ActiveTheme as _,
     input::{InputEvent, InputState},
 };
-use gpui_kit::{
-    Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Render, Subscription, Window, div,
-    prelude::*, px,
-};
+use gpui_kit::{Div, Entity, FocusHandle, FontWeight, Subscription, Window, div, prelude::*, px};
 
 use self::feedback::{EmptyState, banner_error};
 use crate::{

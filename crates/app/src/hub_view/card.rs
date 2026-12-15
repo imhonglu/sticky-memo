@@ -4,7 +4,7 @@ use gpui_kit::component::{
     Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
 };
-use gpui_kit::{Context, Div, IntoElement, SharedString, assets::IconName, div, prelude::*, px};
+use gpui_kit::{Div, SharedString, assets::IconName, div, prelude::*, px};
 use time::OffsetDateTime;
 
 use sticky_memo_domain::Note;

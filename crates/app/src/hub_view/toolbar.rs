@@ -6,9 +6,7 @@ use gpui_kit::component::{
     input::Input,
     tooltip::Tooltip,
 };
-use gpui_kit::{
-    Context, Div, FontWeight, IntoElement, Window, assets::IconName, div, prelude::*, px,
-};
+use gpui_kit::{Div, FontWeight, Window, assets::IconName, div, prelude::*, px};
 
 use sticky_memo_domain::StickyColor;
 use sticky_memo_storage::StorageMode;

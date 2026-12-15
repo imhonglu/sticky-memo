@@ -4,7 +4,7 @@ use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
 };
-use gpui_kit::{Context, Div, div, prelude::*, px};
+use gpui_kit::{Div, div, prelude::*, px};
 
 use super::{NoteHubView, caption, card_title, preview_text};
 use crate::{
