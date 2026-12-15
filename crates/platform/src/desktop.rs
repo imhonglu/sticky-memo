@@ -14,8 +14,6 @@ pub enum PlatformEvent {
     ShowHub,
     /// 허브 창의 표시 상태 전환을 요청합니다.
     ToggleHub,
-    /// 모든 메모를 화면에 표시하도록 요청합니다.
-    ShowAllNotes,
     /// 앱 종료를 요청합니다.
     Quit,
 }

@@ -16,23 +16,14 @@ use super::{
 };
 use crate::{hub_view::NoteHubView, sticky_view::StickyNoteView};
 
-/// 열림 상태 복원과 전체 메모 열기를 구분합니다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OpenMode {
-    RestoreOpen,
-    All,
-}
-
-impl OpenMode {
-    /// 전체 목록의 역순으로 열 대상 메모를 선택합니다.
-    fn ids_to_open(self, notes: &[Note]) -> Vec<NoteId> {
-        notes
-            .iter()
-            .rev()
-            .filter(|note| self == Self::All || note.is_open)
-            .map(|note| note.id)
-            .collect()
-    }
+/// 최신순 목록에서 열려 있던 메모의 ID를 오래된 순으로 선택합니다.
+fn select_restored_notes(notes: &[Note]) -> Vec<NoteId> {
+    notes
+        .iter()
+        .rev()
+        .filter(|note| note.is_open)
+        .map(|note| note.id)
+        .collect()
 }
 
 impl AppStore {
@@ -123,15 +114,11 @@ impl AppStore {
         Self::watch_open(target, task, cx);
     }
 
-    fn open_notes(&mut self, mode: OpenMode, cx: &mut Context<'_, Self>) {
-        for id in mode.ids_to_open(self.catalog.all()) {
-            self.open_sticky_window(id, cx);
-        }
-    }
-
     /// 이전에 열린 상태로 저장된 메모 창을 복원합니다.
     pub(crate) fn open_all_restored_notes(&mut self, cx: &mut Context<'_, Self>) {
-        self.open_notes(OpenMode::RestoreOpen, cx);
+        for id in select_restored_notes(self.catalog.all()) {
+            self.open_sticky_window(id, cx);
+        }
     }
 
     /// 허브 창을 열거나 기존 창을 활성화합니다.
@@ -227,7 +214,6 @@ impl AppStore {
             PlatformEvent::NewNote => self.create_and_open_note(StickyColor::default(), cx),
             PlatformEvent::ShowHub => self.open_or_focus_hub(cx),
             PlatformEvent::ToggleHub => self.toggle_hub_window(cx),
-            PlatformEvent::ShowAllNotes => self.open_notes(OpenMode::All, cx),
             PlatformEvent::Quit => {
                 self.request_quit(cx);
                 return ControlFlow::Break(());
@@ -243,14 +229,15 @@ mod tests {
 
     #[test]
     fn restore_skips_closed_notes_and_opens_oldest_first() {
-        let open = Note::new("열림", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
+        let oldest = Note::new("이전", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
         let mut closed = Note::new("닫힘", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
         closed.is_open = false;
-        let notes = [closed, open];
-        assert_eq!(OpenMode::RestoreOpen.ids_to_open(&notes), [notes[1].id]);
-        assert_eq!(
-            OpenMode::All.ids_to_open(&notes),
-            [notes[1].id, notes[0].id]
+        let newest = Note::new(
+            "최근",
+            StickyColor::Mint,
+            OffsetDateTime::UNIX_EPOCH + time::Duration::SECOND,
         );
+        let notes = [newest, closed, oldest];
+        assert_eq!(select_restored_notes(&notes), [notes[2].id, notes[0].id]);
     }
 }
