@@ -2,7 +2,7 @@
 
 use std::ops::ControlFlow;
 
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Context};
 use time::OffsetDateTime;
 
 use sticky_memo_domain::{Note, NoteId, NotePatch, StickyColor, WindowBounds};
@@ -196,8 +196,8 @@ impl AppStore {
     }
 
     /// 모든 편집기를 저장한 경우에만 앱을 종료합니다.
-    fn request_quit(&mut self, cx: &mut App) {
-        if self.flush_all(cx) {
+    pub(crate) fn request_quit(&mut self, cx: &mut Context<'_, Self>) {
+        if self.flush_all_interactive(cx) {
             cx.quit();
         }
     }

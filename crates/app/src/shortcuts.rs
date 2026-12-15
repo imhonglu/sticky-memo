@@ -1,10 +1,18 @@
 //! 앱 내부 단축키의 GPUI 액션과 화면 표시를 함께 관리합니다.
 
-use gpui_kit::{KeyBinding, OperatingSystem, component::kbd::Kbd};
+use gpui_kit::{App, KeyBinding, OperatingSystem, component::kbd::Kbd};
+#[cfg(target_os = "macos")]
+use gpui_kit::{Menu, MenuItem};
 
 gpui_kit::actions!(
     sticky_memo,
-    [NewStickyNote, TogglePreview, ToggleAlwaysOnTop, FocusSearch]
+    [
+        NewStickyNote,
+        TogglePreview,
+        ToggleAlwaysOnTop,
+        FocusSearch,
+        QuitApp
+    ]
 );
 
 const SHORTCUT_OS: OperatingSystem = if cfg!(target_os = "macos") {
@@ -56,8 +64,25 @@ impl LocalShortcut {
     }
 }
 
+/// 창 단축키를 등록하고 macOS에서는 앱 메뉴와 종료 단축키를 연결합니다.
+pub(crate) fn register(cx: &mut App) {
+    cx.bind_keys(key_bindings());
+    #[cfg(target_os = "macos")]
+    {
+        cx.bind_keys([macos_quit_binding()]);
+        cx.set_menus([
+            Menu::new("Sticky Memo").items([MenuItem::action("Sticky Memo 종료", QuitApp)])
+        ]);
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_quit_binding() -> KeyBinding {
+    KeyBinding::new("cmd-q", QuitApp, None)
+}
+
 /// 현재 운영체제의 로컬 단축키를 등록할 순서대로 반환합니다.
-pub(crate) fn key_bindings() -> [KeyBinding; 4] {
+fn key_bindings() -> [KeyBinding; 4] {
     LocalShortcut::ALL.map(|shortcut| shortcut.binding(SHORTCUT_OS))
 }
 
@@ -74,6 +99,20 @@ mod tests {
     use gpui_kit::Keystroke;
 
     use super::*;
+
+    #[test]
+    fn macos_command_q_quits_the_app() {
+        let binding = macos_quit_binding();
+        assert!(binding.action().partial_eq(&QuitApp));
+        assert_eq!(binding.keystrokes().len(), 1);
+        let stroke = binding.keystrokes()[0].inner();
+        assert!(stroke.modifiers.platform);
+        assert_eq!(stroke.key, "q");
+        assert_eq!(
+            stroke,
+            &Keystroke::parse_with_os("cmd-q", OperatingSystem::Mac).unwrap()
+        );
+    }
 
     #[test]
     fn shortcuts_use_command_on_mac_and_control_on_windows() {
