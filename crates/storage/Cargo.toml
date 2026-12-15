@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 directories.workspace = true
 rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sticky-memo-domain.workspace = true
 thiserror.workspace = true
 time.workspace = true
