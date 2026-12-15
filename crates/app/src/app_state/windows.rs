@@ -1,17 +1,10 @@
-//! 허브와 메모 창의 생성, 등록, 배치를 관리합니다.
+//! 열린 창의 핸들과 생성 예약을 추적해 중복 창을 방지합니다.
 
 use std::collections::{HashMap, HashSet};
 
-use gpui_kit::{
-    AnyWindowHandle, App, Bounds, DisplayId, Entity, WeakEntity, WindowId, WindowOptions,
-    component::TitleBar, point, px, size,
-};
+use gpui_kit::{AnyWindowHandle, App, Entity, WeakEntity, WindowId};
 
-use sticky_memo_domain::{
-    MIN_STICKY_HEIGHT, MIN_STICKY_WIDTH, MonitorRect, Note, NoteId, WindowBounds,
-    clamp_bounds_to_monitors, target_monitor_index,
-};
-use sticky_memo_platform::active_monitors;
+use sticky_memo_domain::NoteId;
 
 use crate::sticky_view::StickyNoteView;
 
@@ -20,25 +13,6 @@ use crate::sticky_view::StickyNoteView;
 pub(super) enum WindowTarget {
     Hub,
     Sticky(NoteId),
-}
-
-/// 열림 상태 복원과 전체 메모 열기를 구분합니다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum OpenMode {
-    RestoreOpen,
-    All,
-}
-
-impl OpenMode {
-    /// 전체 목록의 역순으로 열 대상 메모를 선택합니다.
-    pub(super) fn ids_to_open(self, notes: &[Note]) -> Vec<NoteId> {
-        notes
-            .iter()
-            .rev()
-            .filter(|note| self == Self::All || note.is_open)
-            .map(|note| note.id)
-            .collect()
-    }
 }
 
 #[derive(Debug)]
@@ -116,15 +90,14 @@ impl WindowRegistry {
         self.open_sticky_windows.len()
     }
 
-    /// 생성 중인 메모 창까지 포함해 새 창의 시작 좌표를 계산합니다.
-    pub(super) fn next_position(&self) -> f32 {
-        let count = self.sticky_count()
+    /// 새 창의 배치에 반영할 열린 메모 창과 생성 중인 메모 창의 수를 반환합니다.
+    pub(super) fn sticky_count_including_opening(&self) -> usize {
+        self.sticky_count()
             + self
                 .opening
                 .iter()
                 .filter(|target| matches!(target, WindowTarget::Sticky(_)))
-                .count();
-        100.0 + 24.0 * f32::from(u8::try_from(count % 10).unwrap_or_default())
+                .count()
     }
 
     /// 메모 창이 열려 있는지 확인합니다.
@@ -183,73 +156,8 @@ impl WindowRegistry {
     }
 }
 
-/// 논리 좌표로 복원 위치를 보정하고 창 중심이 놓일 디스플레이를 선택합니다.
-fn placement_for_open(
-    bounds: WindowBounds,
-    displays: &[(DisplayId, MonitorRect)],
-) -> (WindowBounds, Option<DisplayId>) {
-    if displays.is_empty() {
-        return (clamp_bounds_to_monitors(bounds, &active_monitors()), None);
-    }
-    let monitors = displays.iter().map(|(_, rect)| *rect).collect::<Vec<_>>();
-    let bounds = clamp_bounds_to_monitors(bounds, &monitors);
-    let display = target_monitor_index(&bounds, &monitors).map(|index| displays[index].0);
-    (bounds, display)
-}
-
-/// 현재 디스플레이에 맞게 메모 창 옵션과 저장할 위치를 구성합니다.
-pub(super) fn sticky_options(bounds: WindowBounds, cx: &App) -> (WindowOptions, WindowBounds) {
-    let displays = cx
-        .displays()
-        .into_iter()
-        .map(|display| {
-            let area = display.visible_bounds();
-            (
-                display.id(),
-                MonitorRect {
-                    x: area.origin.x.into(),
-                    y: area.origin.y.into(),
-                    width: area.size.width.into(),
-                    height: area.size.height.into(),
-                },
-            )
-        })
-        .collect::<Vec<_>>();
-    let (bounds, display_id) = placement_for_open(bounds, &displays);
-    let options = WindowOptions {
-        display_id,
-        window_bounds: Some(gpui_kit::WindowBounds::Windowed(Bounds::new(
-            point(
-                px(bounds.x.unwrap_or_default()),
-                px(bounds.y.unwrap_or_default()),
-            ),
-            size(px(bounds.width), px(bounds.height)),
-        ))),
-        window_min_size: Some(size(px(MIN_STICKY_WIDTH), px(MIN_STICKY_HEIGHT))),
-        ..TitleBar::window_options()
-    };
-    (options, bounds)
-}
-
-/// 허브 창의 초기 위치와 최소 크기를 지정합니다.
-pub(super) fn hub_options(cx: &App) -> WindowOptions {
-    WindowOptions {
-        window_bounds: Some(gpui_kit::WindowBounds::centered(
-            None,
-            size(px(380.0), px(580.0)),
-            cx,
-        )),
-        window_min_size: Some(size(px(320.0), px(400.0))),
-        ..TitleBar::window_options()
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use time::OffsetDateTime;
-
-    use sticky_memo_domain::StickyColor;
-
     use super::*;
 
     #[test]
@@ -258,61 +166,13 @@ mod tests {
         let sticky = WindowTarget::Sticky(NoteId::new());
         assert!(windows.reserve(WindowTarget::Hub));
         assert!(!windows.reserve(WindowTarget::Hub));
-        assert_eq!(windows.next_position(), 100.0);
+        assert_eq!(windows.sticky_count_including_opening(), 0);
         assert!(windows.reserve(sticky));
         assert!(!windows.reserve(sticky));
         assert!(windows.reserve(WindowTarget::Sticky(NoteId::new())));
-        assert_eq!(windows.next_position(), 148.0);
+        assert_eq!(windows.sticky_count_including_opening(), 2);
         windows.cancel_open(sticky);
         assert!(windows.reserve(sticky));
         assert!(!windows.reserve(WindowTarget::Hub));
-    }
-
-    #[test]
-    fn restore_skips_closed_notes_and_opens_oldest_first() {
-        let open = Note::new("열림", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
-        let mut closed = Note::new("닫힘", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
-        closed.is_open = false;
-        let notes = [closed, open];
-        assert_eq!(OpenMode::RestoreOpen.ids_to_open(&notes), [notes[1].id]);
-        assert_eq!(
-            OpenMode::All.ids_to_open(&notes),
-            [notes[1].id, notes[0].id]
-        );
-    }
-
-    #[test]
-    fn restored_center_selects_the_logical_display_after_clamping() {
-        let primary = MonitorRect {
-            x: 0.0,
-            y: 0.0,
-            width: 1920.0,
-            height: 1080.0,
-        };
-        let left = MonitorRect {
-            x: -1280.0,
-            y: 0.0,
-            width: 1280.0,
-            height: 720.0,
-        };
-        let displays = [(DisplayId::new(1), primary), (DisplayId::new(2), left)];
-        let mut bounds = WindowBounds {
-            x: Some(-400.0),
-            y: Some(30.0),
-            ..WindowBounds::default()
-        };
-        assert_eq!(
-            placement_for_open(bounds, &displays),
-            (bounds, Some(displays[1].0))
-        );
-        bounds.x = Some(-80.0);
-        assert_eq!(
-            placement_for_open(bounds, &displays),
-            (bounds, Some(displays[0].0))
-        );
-        bounds.x = Some(-3000.0);
-        let (clamped, display) = placement_for_open(bounds, &displays);
-        assert_eq!(clamped.x, Some(0.0));
-        assert_eq!(display, Some(displays[0].0));
     }
 }

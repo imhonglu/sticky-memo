@@ -1,0 +1,159 @@
+//! 허브 오류를 작업과 메모별로 구분해 기록하고 해제합니다.
+
+use std::fmt;
+
+use gpui_kit::Context;
+
+use sticky_memo_domain::NoteId;
+use sticky_memo_storage::StorageError;
+
+use super::AppStore;
+
+/// 같은 작업의 재시도에서 갱신하거나 해제할 오류를 식별합니다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StoreErrorKind {
+    /// 전체 메모 목록을 불러오지 못했습니다.
+    CatalogLoad,
+    /// 현재 필터로 메모를 검색하지 못했습니다.
+    Search,
+    /// 자동 실행 설정을 조회하거나 변경하지 못했습니다.
+    AutoStart,
+    /// 메모 창의 고정 상태를 적용하거나 저장하지 못했습니다.
+    Pin(NoteId),
+    /// 메모를 저장하거나 삭제하지 못했습니다.
+    NoteAction(NoteId),
+    /// 특정 작업에 속하지 않는 오류를 표시합니다.
+    General,
+}
+
+/// 허브에 표시할 메시지와 해제 기준을 함께 보관합니다.
+#[derive(Debug)]
+pub(super) struct StoreError {
+    kind: StoreErrorKind,
+    message: &'static str,
+}
+
+impl AppStore {
+    /// 허브에 표시할 마지막 오류 메시지를 반환합니다.
+    pub(crate) fn last_error(&self) -> Option<&'static str> {
+        self.errors.last().map(|error| error.message)
+    }
+
+    /// 오류를 기록하고 허브에 표시할 메시지를 갱신합니다.
+    pub(crate) fn report(&mut self, error: impl fmt::Display, cx: &mut Context<'_, Self>) {
+        self.set_error(
+            StoreErrorKind::General,
+            error,
+            "작업을 완료하지 못했습니다.",
+        );
+        cx.notify();
+    }
+
+    /// 상세 오류를 기록하고 사용자에게 표시할 메시지를 반환합니다.
+    pub(super) fn set_error(
+        &mut self,
+        kind: StoreErrorKind,
+        error: impl fmt::Display,
+        message: &'static str,
+    ) -> &'static str {
+        tracing::error!(%error, ?kind, db = %self.db_path.display());
+        self.show_error(kind, message);
+        message
+    }
+
+    /// 같은 작업의 이전 오류를 최신 메시지로 교체합니다.
+    pub(super) fn show_error(&mut self, kind: StoreErrorKind, message: &'static str) {
+        self.resolve(kind);
+        self.errors.push(StoreError { kind, message });
+    }
+
+    /// 완료한 작업의 오류만 해제합니다.
+    pub(super) fn resolve(&mut self, kind: StoreErrorKind) {
+        self.errors.retain(|error| error.kind != kind);
+    }
+
+    /// 사용자가 닫은 오류만 해제하고 허브를 갱신합니다.
+    pub(crate) fn clear_error(&mut self, cx: &mut Context<'_, Self>) {
+        if self.errors.pop().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// 전체 목록 조회가 실패한 상태인지 확인합니다.
+    pub(crate) fn is_load_failed(&self) -> bool {
+        self.catalog.is_load_failed()
+    }
+
+    /// 전체 목록 조회와 필터 검색의 성공 여부를 구분해 오류를 갱신합니다.
+    pub(super) fn finish_search(&mut self, result: Result<(), StorageError>) {
+        if !self.is_load_failed() {
+            self.resolve(StoreErrorKind::CatalogLoad);
+        }
+        match result {
+            Ok(()) => self.resolve(StoreErrorKind::Search),
+            Err(error) if self.is_load_failed() => {
+                self.set_error(
+                    StoreErrorKind::CatalogLoad,
+                    error,
+                    "메모 목록을 불러오지 못했습니다.",
+                );
+            }
+            Err(error) => {
+                self.set_error(StoreErrorKind::Search, error, "메모를 검색하지 못했습니다.");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use time::UtcOffset;
+
+    use sticky_memo_platform::{DesktopBridge, OsAutoStart};
+    use sticky_memo_storage::{SqliteNoteRepository, StorageMode};
+
+    use super::*;
+
+    fn test_store(repo: SqliteNoteRepository) -> AppStore {
+        AppStore::new(
+            repo,
+            StorageMode::Standard,
+            PathBuf::new(),
+            OsAutoStart::new("sticky-memo-test", PathBuf::new()),
+            DesktopBridge::inactive(),
+            UtcOffset::UTC,
+        )
+    }
+
+    #[test]
+    fn search_and_auto_start_resolve_only_their_own_errors() -> anyhow::Result<()> {
+        let mut store = test_store(SqliteNoteRepository::open_in_memory()?);
+        store.show_error(StoreErrorKind::AutoStart, "자동 실행");
+        store.finish_search(Err(StorageError::DataDirUnavailable));
+        assert_eq!(store.last_error(), Some("메모를 검색하지 못했습니다."));
+        store.refresh();
+        assert_eq!(store.last_error(), Some("자동 실행"));
+        store.show_error(StoreErrorKind::General, "일반");
+        store.resolve(StoreErrorKind::AutoStart);
+        assert_eq!(store.last_error(), Some("일반"));
+        Ok(())
+    }
+
+    #[test]
+    fn resolving_a_pin_preserves_other_notes_and_actions() -> anyhow::Result<()> {
+        let mut store = test_store(SqliteNoteRepository::open_in_memory()?);
+        let first = NoteId::new();
+        let second = NoteId::new();
+        store.show_error(StoreErrorKind::NoteAction(first), "저장");
+        store.show_error(StoreErrorKind::Pin(second), "다른 창");
+        store.show_error(StoreErrorKind::Pin(first), "복원");
+        store.show_error(StoreErrorKind::Pin(first), "재시도");
+        store.resolve(StoreErrorKind::Pin(first));
+        assert_eq!(store.last_error(), Some("다른 창"));
+        store.resolve(StoreErrorKind::Pin(second));
+        assert_eq!(store.last_error(), Some("저장"));
+        Ok(())
+    }
+}
