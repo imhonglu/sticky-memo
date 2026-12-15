@@ -18,10 +18,10 @@ Rust를 처음 접하는 개발자(특히 TypeScript/JavaScript 경험자)가 `s
 
 ## 2. 크레이트 경계와 의존 방향
 
-이 저장소는 **단방향 4-Crate 워크스페이스**를 강제합니다.
+워크스페이스의 **4개 크레이트**는 단방향 의존 관계를 유지합니다.
 
 ```text
-sticky-memo-app (GPUI UI, 바이너리)
+sticky-memo-app (GPUI 멀티 창 UI, 바이너리)
   ├── sticky-memo-storage (SQLite WAL + FTS5)
   │     └── sticky-memo-domain
   ├── sticky-memo-platform (Win32 FFI, 트레이, 단축키, macOS 개발 어댑터)
@@ -68,7 +68,7 @@ sticky-memo-app (GPUI UI, 바이너리)
 - **공개 타입 기본 트레이트 (`C-DEBUG`, `C-COMMON-TRAITS`)**: 모든 공개 타입은 `Debug`를 구현합니다(외부 핸들 등으로 파생이 불가능하면 수동 `fmt::Debug` 구현). 값 모델은 `Clone`, `PartialEq`, `Eq`, `Default` 등을 선제 구현합니다.
 - **변환·게터 명명 (`C-CONV`, `C-GETTER`)**: 무비용 대여는 `as_*`, 할당 변환은 `to_*`, 소유권 이동은 `into_*`를 쓰며, 일반 속성 게터에는 `get_` 접두어를 붙이지 않습니다.
 - **`use` 정렬과 메서드 공백**: `use` 블록은 `std` → 외부 크레이트 → 워크스페이스 크레이트 → `crate::`/`super::` 순으로 그룹화하고, `impl` 블록 내 메서드 선언 사이에는 빈 줄 1줄을 유지합니다.
-- **`rustdoc`과 주석 문체**: 크레이트 루트(`src/lib.rs`)에는 `//!` 역할 요약을, 공개 타입·트레이트·함수에는 `///` 한 문장 요약을 남깁니다. 저장소 전체 주석 문체는 `~합니다.` 합쇼체로 통일하며 `mise run doc`(`RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps`)으로 깨진 링크를 차단합니다.
+- **`rustdoc`과 주석 문체**: 크레이트 루트(`src/lib.rs`)에는 `//!` 역할 요약을, 공개 타입·트레이트·함수에는 `///` 한 문장 요약을 남깁니다. 저장소의 주석과 문서 본문은 `~합니다.` 합쇼체로 통일합니다. `mise run doc`(`RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps`)으로 깨진 링크를 차단합니다.
 - **테스트 임시 자원 정리**: 파일·디렉터리를 생성하는 테스트는 실패 시에도 잔여물이 남지 않도록 `Drop` 가드(RAII)로 자동 정리합니다.
   - 비-Windows 환경의 `crates/platform/src/instance.rs` 테스트는 가드를 해제해도 잠금 파일을 남깁니다. 파일을 지우면 기존 파일을 연 프로세스와 같은 경로에 새 파일을 만든 프로세스가 서로 다른 파일을 잠가 중복 실행을 막지 못할 수 있습니다.
 
@@ -81,8 +81,10 @@ sticky-memo-app (GPUI UI, 바이너리)
 | 허브 창 | 전체 메모 목록·검색 창(`NoteHubView`) | 허브, 메인 창, `NoteHub` |
 | 스티키 창 | 메모 하나를 띄우는 플로팅 창(`StickyNoteView`) | `StickyNote` |
 | 새 메모 | 메모 생성 동작·메뉴 이름 | 메모 추가, 새 노트 |
-| 항상 위에 표시 | 창을 다른 창 위에 고정하는 기능 | 항상 위, 핀 고정 |
+| 항상 위에 표시 | 스티키 창을 다른 창 위에 고정하는 기능(허브 창 필터 탭에서는 공간 제약으로 `고정`으로 표기) | 항상 위, 핀 고정 |
 | 자동 저장 | 디바운스 기반 본문·좌표 저장 | 자동저장, 실시간 저장 |
+| 상태바 | 스티키 창 하단의 진행률·오류 표시 영역 | 상태 표시줄 |
+| 마크다운 | 메모 본문 편집·미리보기와 내보내기에 사용하는 문법 | Markdown, 마크 다운 |
 
 ## 6. GPUI(`gpui-kit`) 상태 관리 멘탈 모델
 
@@ -104,7 +106,7 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 
 ## 7. 테스트 전략
 
-모든 테스트는 별도 `tests/` 디렉터리 없이 각 `.rs` 파일 하단의 인라인 `#[cfg(test)] mod tests`에 둡니다.
+현재 저장소의 단위·통합 테스트는 각 `.rs` 파일 하단의 인라인 `#[cfg(test)] mod tests`를 기본으로 두며, 외부 소비자 관점의 통합 테스트가 필요할 때만 `tests/`를 추가합니다.
 
 | 계층 | 위치 | 검증 도구 | 목적 |
 | --- | --- | --- | --- |
@@ -112,6 +114,8 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 | 저장소 테스트 | `crates/storage/src/{sqlite,migrations,paths,export}.rs` | `cargo nextest run` | 인메모리/임시 파일 SQLite 마이그레이션, WAL, 상태별 쓰기 조건, 한글·Unicode·NUL 검색, 경로 해석, `.md` 내보내기 |
 | 플랫폼 계약 테스트 | `crates/platform/src/*.rs` | `cargo nextest run` | 단일 인스턴스, 브리지 이벤트, 아이콘, 단축키 파싱, 자동 실행 명령 조합, 모니터 폴백 |
 | 앱 상태 테스트 | `crates/app/src/app_state.rs`, `app_state/*.rs` | `cargo nextest run` | 다중 모니터 창 복원, 저장·복구 흐름 |
+| 화면 스타일 테스트 | `crates/app/src/theme.rs` | `cargo nextest run` | WCAG 색상 대비, 마크다운 스타일 |
+| 편집·저장 상태 테스트 | `crates/app/src/sticky_view/save.rs` | `cargo nextest run` | 본문·좌표 저장 실패와 재시도, 닫기 및 미리보기 전환 조건 |
 | 빌드·스모크 | 로컬 macOS `mise run dev` + CI `windows-latest`, `macos-latest` | `mise run check` | GPUI 컴파일, 린트, 라이선스, 양쪽 OS 타깃 회귀 검증 |
 
 ## 8. 일상 개발 명령

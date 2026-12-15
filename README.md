@@ -55,7 +55,7 @@ cargo run -p sticky-memo-app -- --portable
 | 앱 단축키 | `Ctrl+N` / `⌘N` | 새 메모 |
 | 앱 단축키 | `Ctrl+E` / `⌘E` | 미리보기 전환 |
 | 앱 단축키 | `Ctrl+P` / `⌘P` | 항상 위에 표시 전환 |
-| 앱 단축키 | `Ctrl+F` / `⌘F` | 허브 검색 |
+| 앱 단축키 | `Ctrl+F` / `⌘F` | 허브 창 검색 |
 | 실행 옵션 | `--portable` | 실행 파일 옆 `data/`에 저장하는 포터블 모드 |
 | 환경 변수 | `STICKY_MEMO_DATA_DIR` | 설치형 모드의 데이터 디렉터리 지정(개발·테스트 격리용) |
 
@@ -68,7 +68,7 @@ cargo run -p sticky-memo-app -- --portable
 | `crates/domain` | `sticky-memo-domain` | 순수 도메인 모델(`Note`, `StickyColor`, `WindowBounds`), 마크다운 체크리스트, 창 좌표 클램핑·모니터 선택 (`#![forbid(unsafe_code)]`) |
 | `crates/storage` | `sticky-memo-storage` | SQLite(WAL + FTS5 trigram) 마이그레이션, 리포지토리, 경로 해석, `.md` 내보내기 (`#![forbid(unsafe_code)]`) |
 | `crates/platform` | `sticky-memo-platform` | 트레이, 전역 단축키, `HWND_TOPMOST`, 단일 인스턴스, 자동 실행, 모니터 조회(Win32 + macOS 개발 어댑터) |
-| `crates/app` | `sticky-memo-app` | `gpui-kit` 멀티 윈도우 UI(`hub_view`, `sticky_view`, `app_state`, `theme`), 바이너리 `sticky-memo` (`#![forbid(unsafe_code)]`) |
+| `crates/app` | `sticky-memo-app` | `gpui-kit` 멀티 창 UI(`hub_view`, `sticky_view`, `app_state`, `theme`), 바이너리 `sticky-memo` (`#![forbid(unsafe_code)]`) |
 
 ## 문서
 
