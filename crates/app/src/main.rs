@@ -15,15 +15,17 @@ use std::{env, time::Duration};
 
 use anyhow::{Context as _, Result};
 use gpui_kit::{AppContext as _, QuitMode};
-use time::UtcOffset;
+use time::{OffsetDateTime, UtcOffset};
 use tracing_subscriber::EnvFilter;
 
 use sticky_memo_platform::{
     DesktopBridge, HotkeyConfig, OsAutoStart, PlatformError, SingleInstanceGuard,
 };
-use sticky_memo_storage::{SqliteNoteRepository, resolve_data_paths};
+use sticky_memo_storage::{
+    RecoveryReport, SqliteNoteRepository, apply_unsaved_recovery, resolve_data_paths,
+};
 
-use crate::app_state::AppStore;
+use crate::{app_state::AppStore, shortcuts::QuitApp};
 
 fn main() -> Result<()> {
     let local_offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
@@ -47,6 +49,23 @@ fn run(local_offset: UtcOffset) -> Result<()> {
         Err(error) => return Err(error).context("단일 인스턴스 잠금 획득 실패"),
     };
     let repo = SqliteNoteRepository::open(&paths.db_path).context("메모 DB 열기 실패")?;
+    match apply_unsaved_recovery(&repo, &paths.data_dir, OffsetDateTime::now_utc()) {
+        Ok(RecoveryReport {
+            applied,
+            preserved_as_copies,
+            quarantined_corrupt_file,
+            ..
+        }) if applied > 0 || preserved_as_copies > 0 || quarantined_corrupt_file => {
+            tracing::warn!(
+                applied,
+                preserved_as_copies,
+                quarantined_corrupt_file,
+                "미저장 메모 복구 파일을 처리했습니다."
+            );
+        }
+        Ok(_) => (),
+        Err(error) => tracing::error!(%error, "미저장 메모를 복구하지 못했습니다."),
+    }
     let exe = env::current_exe().context("현재 실행 파일 경로 확인 실패")?;
     let auto_start = if portable && !exe.with_file_name(".portable").is_file() {
         OsAutoStart::with_args("Sticky Memo", vec!["--portable".into()])
@@ -58,7 +77,7 @@ fn run(local_offset: UtcOffset) -> Result<()> {
         .run(move |cx| {
             gpui_kit::init(cx);
             gpui_kit::component::Theme::sync_system_appearance(None, cx);
-            cx.bind_keys(shortcuts::key_bindings());
+            shortcuts::register(cx);
             let bridge = DesktopBridge::try_start(HotkeyConfig::default());
             // 마지막 창을 닫은 뒤에도 트레이에서 목록을 다시 열 수 있도록 앱을 유지합니다.
             if bridge.is_tray_active() {
@@ -81,12 +100,16 @@ fn run(local_offset: UtcOffset) -> Result<()> {
                 cx.defer(move |cx| windows.update(cx, |store, cx| store.forget_window(id, cx)));
             })
             .detach();
+            let interactive = store.clone();
+            cx.on_action(move |_: &QuitApp, cx| {
+                // 단축키를 처리 중인 창도 저장 실패 시 다시 활성화할 수 있도록 처리를 미룹니다.
+                let interactive = interactive.clone();
+                cx.defer(move |cx| interactive.update(cx, AppStore::request_quit));
+            });
             let quitting = store.clone();
             cx.on_app_quit(move |cx| {
-                // GPUI가 창을 해제하기 전에 동기 저장합니다. 이 단계에서는 종료를 취소할 수 없습니다.
-                quitting.update(cx, |store, cx| {
-                    store.flush_all(cx);
-                });
+                // 종료를 취소할 수 없으므로 GPUI가 창을 해제하기 전에 미저장 변경을 백업합니다.
+                quitting.update(cx, AppStore::flush_all_for_quit);
                 std::future::ready(())
             })
             .detach();

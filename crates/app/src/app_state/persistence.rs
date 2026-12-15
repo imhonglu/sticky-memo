@@ -2,9 +2,9 @@
 
 use gpui_kit::{App, Context, Window};
 
-use sticky_memo_domain::{NoteId, NotePatch, StickyColor};
+use sticky_memo_domain::{NoteId, NotePatch, StickyColor, WindowBounds};
 use sticky_memo_platform::{AutoStart, set_window_always_on_top};
-use sticky_memo_storage::StorageError;
+use sticky_memo_storage::{StorageError, UnsavedNoteRecovery, save_unsaved_recovery};
 
 use super::{
     AppStore, COLOR_SAVE_ERROR, SAVE_ERROR,
@@ -12,6 +12,22 @@ use super::{
     pin::apply_pin,
 };
 use crate::sticky_view::PendingEdit;
+
+/// 모든 창을 순회하고 실패한 메모 ID와 마지막으로 저장에 실패한 창을 반환합니다.
+fn flush_windows<H>(
+    windows: impl IntoIterator<Item = (NoteId, H)>,
+    mut flush: impl FnMut(NoteId) -> bool,
+) -> Option<(Vec<NoteId>, H)> {
+    let mut failed_ids = Vec::new();
+    let mut failed_window = None;
+    for (id, handle) in windows {
+        if !flush(id) {
+            failed_ids.push(id);
+            failed_window = Some(handle);
+        }
+    }
+    failed_window.map(|handle| (failed_ids, handle))
+}
 
 impl AppStore {
     /// 전체 목록을 다시 불러오고 현재 허브 필터를 적용합니다.
@@ -107,21 +123,85 @@ impl AppStore {
         saved
     }
 
-    /// 한 창에서 실패해도 나머지 창의 저장을 계속합니다.
-    pub(crate) fn flush_all(&mut self, cx: &mut App) -> bool {
-        let mut failed = None;
-        for (id, handle) in self.windows.sticky_handles() {
-            if !self.flush_window(id, cx) {
-                failed = Some(handle);
-            }
-        }
-        if let Some(handle) = failed {
+    /// 모든 창의 저장을 시도하고 실패한 창이 있으면 하나를 활성화한 뒤 종료를 중단합니다.
+    pub(super) fn flush_all_interactive(&mut self, cx: &mut App) -> bool {
+        let windows = self.windows.sticky_handles();
+        if let Some((failed_ids, handle)) = flush_windows(windows, |id| self.flush_window(id, cx)) {
+            tracing::error!(
+                count = failed_ids.len(),
+                ?failed_ids,
+                "메모 저장 실패로 종료를 중단합니다."
+            );
             if let Err(error) = handle.update(cx, |_, window, _| window.activate_window()) {
                 tracing::error!(%error, "저장에 실패한 메모 창을 활성화하지 못했습니다.");
             }
             return false;
         }
         true
+    }
+
+    /// 종료를 취소할 수 없을 때 열린 창의 변경을 저장하고 실패한 항목만 함께 백업합니다.
+    pub(crate) fn flush_all_for_quit(&mut self, cx: &mut Context<'_, Self>) {
+        let mut unsaved = Vec::new();
+        for (id, _) in self.windows.sticky_handles() {
+            let Some(view) = self.windows.editor(id) else {
+                continue;
+            };
+            let Some(mut pending) = view.update(cx, |view, cx| view.prepare_flush(cx)) else {
+                continue;
+            };
+            if let Some(entry) = self.save_editor_for_quit(id, &mut pending.body, pending.bounds) {
+                unsaved.push(entry);
+            }
+        }
+        self.backup_unsaved(&unsaved);
+    }
+
+    /// 저장소로 본문을 이동하기 전에 기준 본문과 변경 내용을 보존합니다.
+    fn save_editor_for_quit(
+        &mut self,
+        id: NoteId,
+        body: &mut Option<String>,
+        bounds: Option<WindowBounds>,
+    ) -> Option<UnsavedNoteRecovery> {
+        let snapshot = UnsavedNoteRecovery {
+            note_id: id,
+            base_body: self.note(id).map(|note| note.body.clone()),
+            body: body.clone(),
+            bounds,
+        };
+        // 종료 중에는 허브 검색과 편집기 상태를 갱신하지 않고 저장 결과만 확인합니다.
+        match self.catalog.save_editor(id, body.take(), bounds) {
+            Ok(_) => None,
+            Err(error) => {
+                tracing::error!(%error, %id, "종료 중 메모를 저장하지 못했습니다.");
+                Some(snapshot)
+            }
+        }
+    }
+
+    fn backup_unsaved(&self, unsaved: &[UnsavedNoteRecovery]) {
+        if unsaved.is_empty() {
+            return;
+        }
+        let failed_ids: Vec<_> = unsaved.iter().map(|entry| entry.note_id).collect();
+        let result = self
+            .data_dir()
+            .ok_or(StorageError::DataDirUnavailable)
+            .and_then(|dir| save_unsaved_recovery(dir, unsaved));
+        match result {
+            Ok(()) => tracing::warn!(
+                count = unsaved.len(),
+                ?failed_ids,
+                "미저장 메모를 백업했습니다."
+            ),
+            Err(error) => tracing::error!(
+                %error,
+                count = unsaved.len(),
+                ?failed_ids,
+                "미저장 메모를 백업하지 못했습니다."
+            ),
+        }
     }
 
     /// 메모 색상을 저장하고 성공 여부를 반환합니다.
@@ -221,5 +301,174 @@ impl AppStore {
                 cx.notify();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, path::PathBuf};
+
+    use time::{OffsetDateTime, UtcOffset};
+
+    use sticky_memo_domain::Note;
+    use sticky_memo_platform::{DesktopBridge, OsAutoStart};
+    use sticky_memo_storage::{
+        NoteRepository, RecoveryReport, SqliteNoteRepository, StorageMode, apply_unsaved_recovery,
+    };
+
+    use super::*;
+
+    const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
+
+    #[test]
+    fn flush_windows_without_open_windows_returns_none() {
+        assert_eq!(flush_windows::<()>([], |_| unreachable!()), None);
+    }
+
+    #[test]
+    fn flush_windows_returns_none_when_all_succeed() {
+        let ids = [NoteId::new(), NoteId::new()];
+        let mut visited = Vec::new();
+        let result = flush_windows(ids.map(|id| (id, ())), |id| {
+            visited.push(id);
+            true
+        });
+        assert_eq!(visited, ids);
+        assert_eq!(result, None);
+    }
+
+    #[test]
+    fn flush_windows_visits_every_window_and_targets_the_last_failure() {
+        let ids = [NoteId::new(), NoteId::new(), NoteId::new(), NoteId::new()];
+        let windows = ids.into_iter().zip(["first", "second", "third", "fourth"]);
+        let mut visited = Vec::new();
+        let result = flush_windows(windows, |id| {
+            visited.push(id);
+            id != ids[0] && id != ids[2]
+        });
+        assert_eq!(visited, ids);
+        assert_eq!(result, Some((vec![ids[0], ids[2]], "third")));
+    }
+
+    struct TestDataDir(PathBuf);
+
+    impl Drop for TestDataDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn store_with_note() -> anyhow::Result<(TestDataDir, AppStore, NoteId)> {
+        let note = Note::new("원본", StickyColor::Mint, NOW);
+        let path = env::temp_dir().join(format!("sticky-memo-quit-{}", note.id));
+        fs::create_dir(&path)?;
+        let dir = TestDataDir(path);
+        let db_path = dir.0.join("sticky-memo.sqlite");
+        let repo = SqliteNoteRepository::open(&db_path)?;
+        repo.create(&note)?;
+        let store = AppStore::new(
+            repo,
+            StorageMode::Standard,
+            db_path,
+            OsAutoStart::new("sticky-memo-test", PathBuf::new()),
+            DesktopBridge::inactive(),
+            UtcOffset::UTC,
+        );
+        Ok((dir, store, note.id))
+    }
+
+    #[test]
+    fn failed_quit_save_recovers_body_and_bounds_on_restart() -> anyhow::Result<()> {
+        let (dir, mut store, id) = store_with_note()?;
+        let db_path = store.db_path.clone();
+        let recovery = dir.0.join("unsaved-recovery.json");
+        let bounds = WindowBounds {
+            x: Some(120.0),
+            y: Some(80.0),
+            ..WindowBounds::default()
+        };
+        // 다른 연결에서 원본을 삭제해 카탈로그에 남은 메모의 DB 갱신을 실패하게 합니다.
+        let other = SqliteNoteRepository::open(&db_path)?;
+        other.soft_delete(id, NOW)?;
+        let mut body = Some("마지막 편집".to_owned());
+        let unsaved = store.save_editor_for_quit(id, &mut body, Some(bounds));
+        assert!(body.is_none());
+        assert!(unsaved.is_some());
+        store.backup_unsaved(unsaved.as_slice());
+        assert!(recovery.is_file());
+        drop(store);
+        other.restore(id, NOW)?;
+        drop(other);
+
+        let repo = SqliteNoteRepository::open(&db_path)?;
+        assert_eq!(repo.get(id)?.unwrap().body, "원본");
+        let report = apply_unsaved_recovery(&repo, &dir.0, NOW)?;
+        assert_eq!(
+            report,
+            RecoveryReport {
+                applied: 1,
+                ..RecoveryReport::default()
+            }
+        );
+        let restored = repo.get(id)?.unwrap();
+        assert_eq!(restored.body, "마지막 편집");
+        assert_eq!(restored.bounds, bounds);
+        assert!(!recovery.try_exists()?);
+        Ok(())
+    }
+
+    #[test]
+    fn quit_backs_up_only_the_failed_edit_and_recovers_it_on_restart() -> anyhow::Result<()> {
+        let (dir, mut store, failed) = store_with_note()?;
+        let saved = store
+            .catalog
+            .create(&Note::new("두 번째 원본", StickyColor::Mint, NOW))?;
+        let db_path = store.db_path.clone();
+        let other = SqliteNoteRepository::open(&db_path)?;
+        other.soft_delete(failed, NOW)?;
+
+        let unsaved: Vec<_> = [(failed, "복구할 본문"), (saved, "즉시 저장할 본문")]
+            .into_iter()
+            .filter_map(|(id, body)| {
+                store.save_editor_for_quit(id, &mut Some(body.to_owned()), None)
+            })
+            .collect();
+        store.backup_unsaved(&unsaved);
+        assert_eq!(other.get(saved)?.unwrap().body, "즉시 저장할 본문");
+        let recovery = dir.0.join("unsaved-recovery.json");
+        let backup = fs::read_to_string(&recovery)?;
+        assert!(backup.contains(&failed.to_string()));
+        assert!(!backup.contains(&saved.to_string()));
+
+        drop(store);
+        other.restore(failed, NOW)?;
+        drop(other);
+        let repo = SqliteNoteRepository::open(&db_path)?;
+        assert_eq!(repo.get(failed)?.unwrap().body, "원본");
+        let report = apply_unsaved_recovery(&repo, &dir.0, NOW)?;
+        assert_eq!(
+            report,
+            RecoveryReport {
+                applied: 1,
+                ..RecoveryReport::default()
+            }
+        );
+        assert_eq!(repo.get(failed)?.unwrap().body, "복구할 본문");
+        assert_eq!(repo.get(saved)?.unwrap().body, "즉시 저장할 본문");
+        assert!(!recovery.try_exists()?);
+        Ok(())
+    }
+
+    #[test]
+    fn successful_quit_save_creates_no_recovery_file() -> anyhow::Result<()> {
+        let (dir, mut store, id) = store_with_note()?;
+        let mut body = Some("저장 완료".to_owned());
+        let unsaved = store.save_editor_for_quit(id, &mut body, None);
+        assert!(unsaved.is_none());
+        store.backup_unsaved(unsaved.as_slice());
+        let repo = SqliteNoteRepository::open(&store.db_path)?;
+        assert_eq!(repo.get(id)?.unwrap().body, "저장 완료");
+        assert!(!dir.0.join("unsaved-recovery.json").try_exists()?);
+        Ok(())
     }
 }

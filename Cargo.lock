@@ -6078,6 +6078,8 @@ version = "0.1.0-rc.2"
 dependencies = [
  "directories",
  "rusqlite",
+ "serde",
+ "serde_json",
  "sticky-memo-domain",
  "thiserror 2.0.21",
  "time",

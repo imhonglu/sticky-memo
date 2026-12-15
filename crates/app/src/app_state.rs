@@ -8,7 +8,10 @@ mod pin;
 mod placement;
 mod windows;
 
-use std::{fmt, path::PathBuf};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use gpui_kit::Context;
 use time::{OffsetDateTime, UtcOffset};
@@ -115,6 +118,13 @@ impl AppStore {
     /// 현재 저장 모드를 반환합니다.
     pub(crate) fn storage_mode(&self) -> StorageMode {
         self.storage_mode
+    }
+
+    /// DB와 같은 디렉터리에 복구 파일을 저장하도록 빈 경로를 제외합니다.
+    fn data_dir(&self) -> Option<&Path> {
+        self.db_path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
     }
 
     /// 로그인 시 자동 실행 여부를 반환합니다.

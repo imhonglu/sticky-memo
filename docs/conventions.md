@@ -131,7 +131,7 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 | 계층 | 위치 | 검증 도구 | 목적 |
 | --- | --- | --- | --- |
 | 도메인 단위 테스트 | `crates/domain/src/**/*.rs` | `cargo nextest run` | 메모 상태 전이 조건, 체크리스트 파싱/토글, 다중 모니터 좌표 클램핑 |
-| 저장소 테스트 | `crates/storage/src/{sqlite,sqlite/row,migrations,paths,export}.rs` | `cargo nextest run` | 인메모리/임시 파일 SQLite 마이그레이션, WAL, 상태별 쓰기 조건, 한글·Unicode·NUL 검색, 경로 해석, `.md` 내보내기 |
+| 저장소 테스트 | `crates/storage/src/{sqlite,sqlite/row,migrations,paths,export,recovery}.rs` | `cargo nextest run` | 인메모리/임시 파일 SQLite 마이그레이션, WAL, 상태별 쓰기 조건, 한글·Unicode·NUL 검색, 경로 해석, `.md` 내보내기, 미저장 변경 복구 |
 | 플랫폼 계약 테스트 | `crates/platform/src/**/*.rs` | `cargo nextest run` | 단일 인스턴스, 브리지 이벤트, 아이콘, 단축키 파싱, 자동 실행 명령 조합, 모니터 폴백 |
 | 앱 상태 테스트 | `crates/app/src/app_state.rs`, `app_state/*.rs` | `cargo nextest run` | 다중 모니터 창 복원, 저장·복구 흐름 |
 | 화면 스타일 테스트 | `crates/app/src/theme/*.rs` | `cargo nextest run` | WCAG 색상 대비, 팔레트, 마크다운 스타일 |
