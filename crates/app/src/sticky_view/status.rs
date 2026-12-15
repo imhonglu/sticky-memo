@@ -5,12 +5,14 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     text::TaskToggleEvent,
 };
-use gpui_kit::{Context, Div, Window, assets::IconName, div, prelude::*};
+use gpui_kit::{Context, Div, Window, assets::IconName, div, prelude::*, px};
 
 use sticky_memo_domain::{ChecklistStats, StickyColor};
 
 use super::StickyNoteView;
-use crate::theme::{StickyThemeColors, sticky_icon_button};
+use crate::theme::{
+    StickyThemeColors, radius, spacing, sticky_error_action_button, sticky_icon_button, typography,
+};
 
 /// 실패한 작업을 같은 설정으로 재시도하는 데 필요한 값을 보관합니다.
 #[derive(Debug)]
@@ -46,17 +48,17 @@ impl StickyNoteView {
         cx.notify();
     }
 
-    fn status_bar(theme: &StickyThemeColors) -> Div {
+    fn status_bar() -> Div {
         div()
             .flex()
             .flex_shrink_0()
             .items_center()
             .gap_1()
             .border_t_1()
-            .border_color(theme.border)
-            .px_4()
+            .px(px(spacing::STICKY_BODY_X))
             .py_1p5()
-            .text_xs()
+            .text_size(px(typography::CAPTION_SIZE))
+            .line_height(px(typography::CAPTION_LINE_HEIGHT))
     }
 
     fn error_bar(
@@ -73,10 +75,13 @@ impl StickyNoteView {
         let retry = |id| {
             Button::new(id)
                 .xsmall()
-                .custom(sticky_icon_button(theme, false, cx))
+                .rounded(px(radius::CONTROL))
+                .custom(sticky_error_action_button(theme, cx))
                 .label("다시 시도")
         };
-        let bar = Self::status_bar(theme)
+        let bar = Self::status_bar()
+            .bg(theme.error_surface())
+            .border_color(theme.danger_border)
             .text_color(theme.danger)
             .child(div().flex_1().min_w_0().child(message));
         if action.is_none() {
@@ -94,6 +99,7 @@ impl StickyNoteView {
         .child(
             Button::new("dismiss-action")
                 .xsmall()
+                .rounded(px(radius::CONTROL))
                 .custom(sticky_icon_button(theme, false, cx))
                 .icon(IconName::WindowClose)
                 .tooltip("오류 닫기")
@@ -123,7 +129,8 @@ impl StickyNoteView {
             stats.total > 0 && !save_error && self.action_error.is_none(),
             |root| {
                 root.child(
-                    Self::status_bar(theme)
+                    Self::status_bar()
+                        .border_color(theme.border)
                         .text_color(theme.muted_text)
                         .child(Icon::new(IconName::ListChecks).xsmall())
                         .child(format!("{}/{} 완료", stats.completed, stats.total)),

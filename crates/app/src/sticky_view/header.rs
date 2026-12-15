@@ -5,20 +5,23 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     popover::Popover,
 };
-use gpui_kit::{Anchor, Context, assets::IconName, div, prelude::*, px};
+use gpui_kit::{Anchor, Context, assets::IconName, div, prelude::*, px, transparent_black};
 
 use sticky_memo_domain::StickyColor;
 
 use super::StickyNoteView;
 use crate::{
     shortcuts::LocalShortcut,
-    theme::{StickyThemeColors, sticky_danger_button, sticky_icon_button, sticky_theme},
+    theme::{
+        StickyThemeColors, radius, spacing, sticky_danger_button, sticky_icon_button, sticky_theme,
+    },
 };
 
 impl StickyNoteView {
     fn picker(selected: StickyColor, theme: &StickyThemeColors, cx: &Context<'_, Self>) -> Popover {
         let trigger = Button::new("color")
             .small()
+            .rounded(px(radius::CONTROL))
             .custom(sticky_icon_button(theme, false, cx))
             .compact()
             .w_6()
@@ -26,40 +29,54 @@ impl StickyNoteView {
             .tooltip("메모 색상")
             .child(
                 div()
-                    .size(px(14.0))
+                    .size(px(spacing::SWATCH_COMPACT))
                     .rounded_full()
-                    .bg(theme.swatch)
                     .border_1()
-                    .border_color(theme.muted_text),
+                    .border_color(theme.muted_text)
+                    .bg(theme.swatch),
             );
         let view = cx.weak_entity();
+        let ring = theme.text;
+        let hover_ring = theme.muted_text.opacity(0.6);
         Popover::new("color-popover")
             .anchor(Anchor::TopRight)
+            .rounded(px(radius::CARD))
+            .border_color(theme.border)
+            .bg(theme.background)
+            .p_2()
             .trigger(trigger)
             .content(move |_, _, cx| {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_1()
                     .children(StickyColor::ALL.map(|color| {
                         let view = view.clone();
-                        let palette = sticky_theme(color);
-                        div()
-                            .id(color.as_str())
-                            .size(px(20.0))
-                            .border_1()
-                            .border_color(palette.border)
+                        let option = sticky_theme(color);
+                        let checked = color == selected;
+                        let swatch = div()
+                            .size(px(spacing::SWATCH_POPOVER))
                             .rounded_full()
+                            .border_1()
+                            .border_color(option.border)
+                            .bg(option.swatch)
                             .flex()
                             .items_center()
                             .justify_center()
-                            .cursor_pointer()
-                            .bg(palette.swatch)
-                            .text_color(palette.text)
-                            .hover(|s| s.opacity(0.8))
-                            .when(color == selected, |dot| {
+                            .text_color(option.text)
+                            .when(checked, |dot| {
                                 dot.child(Icon::new(IconName::Check).xsmall())
-                            })
+                            });
+                        div()
+                            .id(color.as_str())
+                            .flex_shrink_0()
+                            .p(px(2.0))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(if checked { ring } else { transparent_black() })
+                            .when(!checked, |ring| ring.hover(|s| s.border_color(hover_ring)))
+                            .cursor_pointer()
+                            .child(swatch)
                             .on_click(cx.listener(move |state, _, window, cx| {
                                 if let Ok(true) =
                                     view.update(cx, |view, cx| view.set_color(color, cx))
@@ -82,6 +99,7 @@ impl StickyNoteView {
         let button = |id: &'static str, active| {
             Button::new(id)
                 .small()
+                .rounded(px(radius::CONTROL))
                 .custom(sticky_icon_button(theme, active, cx))
         };
         let pin = button("pin", pinned)
@@ -117,6 +135,7 @@ impl StickyNoteView {
             .on_click(cx.listener(|this, _, window, cx| this.toggle_preview(window, cx)));
         let delete = Button::new("delete")
             .small()
+            .rounded(px(radius::CONTROL))
             .custom(sticky_danger_button(theme, cx))
             .icon(IconName::Trash)
             .tooltip("삭제")
@@ -149,6 +168,7 @@ impl StickyNoteView {
             .child(
                 Button::new("close")
                     .small()
+                    .rounded(px(radius::CONTROL))
                     .custom(sticky_danger_button(theme, cx))
                     .icon(IconName::WindowClose)
                     .tooltip("닫기")
@@ -160,6 +180,7 @@ impl StickyNoteView {
             );
         TitleBar::new()
             .window_controls(false)
+            .when(cfg!(not(target_os = "macos")), Styled::pl_2)
             .bg(theme.header)
             .border_color(theme.border)
             .child(
