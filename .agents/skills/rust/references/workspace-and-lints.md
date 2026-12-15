@@ -9,7 +9,11 @@
 ```toml
 [workspace.lints.rust]
 unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+redundant_imports = "warn"
+unused_qualifications = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
 
 [workspace.lints.clippy]
@@ -18,12 +22,25 @@ undocumented_unsafe_blocks = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+dbg_macro = "deny"
+todo = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+redundant_explicit_links = "warn"
+missing_crate_level_docs = "warn"
+private_doc_tests = "warn"
+unescaped_backticks = "warn"
 ```
 
 - 모든 멤버 크레이트는 `[lints] workspace = true`로 공통 정책을 상속합니다.
-- `pedantic` 그룹에는 `priority = -1`을 부여해 개별 린트 완화 규칙이 충돌 없이 우선 적용되도록 합니다.
+- `pedantic`·`rust_2018_idioms` 같은 그룹에는 `priority = -1`을 부여해 개별 린트 설정이 충돌 없이 우선 적용되도록 합니다.
 - 비기본 완화 항목(예: `module_name_repetitions = "allow"`)에는 유지 이유와 공식 링크를 주석으로 남깁니다.
 - 테스트 전용 완화(`allow-expect-in-tests`, `allow-unwrap-in-tests`, `allow-panic-in-tests`, 선택적으로 `allow-indexing-slicing-in-tests` 등)는 `clippy.toml`에 분리해 프로덕션 코드 차단을 유지합니다.
+- 공개 라이브러리 크레이트(`src/lib.rs`)는 `#![warn(missing_docs)]`로 공개 타입·함수·필드·열거형 변형의 문서 누락을 차단합니다.
+- `cargo nextest`는 doctest를 실행하지 않으므로 통합 검증 태스크(`mise run check` 등)에 `cargo test --locked --workspace --doc`을 함께 포함합니다. 문서 작성 규약은 [`rustdoc` 참고](rustdoc.md)를 따릅니다.
 
 ## 의존성·공급망 위생
 
@@ -37,7 +54,7 @@ panic = "deny"
 
 ```sh
 rustup target add x86_64-pc-windows-msvc
-cargo clippy --target x86_64-pc-windows-msvc -p <플랫폼-크레이트> -- -D warnings
+cargo clippy --locked --target x86_64-pc-windows-msvc -p <플랫폼-크레이트> -- -D warnings
 ```
 
 - 순수 Rust·FFI 바인딩 크레이트는 교차 `clippy`로 시그니처와 `#[expect]` 정합성을 바로 검증할 수 있습니다.

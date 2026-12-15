@@ -14,6 +14,7 @@ Rust를 처음 접하는 개발자(특히 TypeScript/JavaScript 경험자)가 `s
 | 인터페이스 / 다형성 | `interface NoteRepo` | `trait NoteRepository` |
 | 불변 기본값 | `const` / `readonly` | 기본 불변 `let x`, 가변만 `let mut x` |
 | 런타임 예외 유발 금지 | 비안전 단언 `!` 지양 | 프로덕션 코드 `unwrap()`·`expect()`·`panic!()` 금지(Clippy `deny`) |
+| API 문서 주석 | TSDoc (`/** ... */`) | `rustdoc` (`///`·`//!`·`# Examples` doctest) |
 | 패키지 / 모노레포 | `pnpm` workspace | Cargo workspace (`crates/*`, `resolver = "3"`) |
 
 ## 2. 크레이트 경계와 의존 방향
@@ -63,14 +64,33 @@ sticky-memo-app (GPUI 멀티 창 UI, 바이너리)
 - **Rust 파일·모듈명**: 언어 표준에 따라 `snake_case`를 사용합니다 (`app_state.rs`, `hub_view.rs`).
 - **문서·설정 디렉터리**: 저장소 일반 관례에 따라 `kebab-case`를 사용합니다.
 - **문서 파일명**: 일반 문서는 `kebab-case`를 사용하고, 관례적 정본 파일(`README.md`, `AGENTS.md`, `SKILL.md`)만 대문자 이름을 유지합니다.
-- **모듈 선언 방식**: Rust 2018/2024 현대 스타일인 `<name>.rs` + `<name>/...` 구조를 우선하며 불필요한 `mod.rs` 중첩을 피합니다.
-- **타입·함수 공개 범위**: 외부 크레이트에 노출할 계약만 `pub`으로 두고, 크레이트 내부 공유는 `pub(crate)`, 파일 내부 도우미는 비공개(기본)로 유지합니다.
+- **모듈 선언 방식**: Rust 2018/2024 현대 스타일인 `<name>.rs` + `<name>/<역할>.rs` 구조를 우선하며 불필요한 `mod.rs` 중첩을 피합니다.
+  - 변경 이유가 다른 독립 책임이 2개 이상 섞여 탐색·테스트가 어려워지면(경험적으로 프로덕션 코드 200~250줄 이상 참고) 타입 정의와 공개 API는 `<name>.rs`에 두고 역할별 구현은 `<name>/<역할>.rs`로 분리합니다. 짧은 단일 흐름은 과도하게 나누지 않습니다([모듈 세분화 참고](../.agents/skills/rust/references/module-layout.md)).
+- **내장 API 우선·가짜 래퍼 및 잔재 지양**: 표준 라이브러리와 이미 도입된 크레이트의 내장 API를 우선하고, 불변식·오류 변환·캡슐화·FFI 격리 없이 호출만 전달하는 단순 래퍼를 만들지 않습니다. 리팩터링 후에는 이전 모듈 경로, 중복 상수·문구, 문자열 기반 상태 판별 잔재를 함께 정리합니다.
+- **타입·함수 공개 범위**: 외부 크레이트에 노출할 계약만 `pub`으로 두고, 크레이트 내부 공유는 `pub(crate)`, 부모 모듈과 그 하위 모듈 공유는 `pub(super)`로 제한합니다. 현재 모듈과 하위 모듈 전용 도우미는 비공개(기본)로 유지합니다.
 - **공개 타입 기본 트레이트 (`C-DEBUG`, `C-COMMON-TRAITS`)**: 모든 공개 타입은 `Debug`를 구현합니다(외부 핸들 등으로 파생이 불가능하면 수동 `fmt::Debug` 구현). 값 모델은 `Clone`, `PartialEq`, `Eq`, `Default` 등을 선제 구현합니다.
 - **변환·게터 명명 (`C-CONV`, `C-GETTER`)**: 무비용 대여는 `as_*`, 할당 변환은 `to_*`, 소유권 이동은 `into_*`를 쓰며, 일반 속성 게터에는 `get_` 접두어를 붙이지 않습니다.
 - **`use` 정렬과 메서드 공백**: `use` 블록은 `std` → 외부 크레이트 → 워크스페이스 크레이트 → `crate::`/`super::` 순으로 그룹화하고, `impl` 블록 내 메서드 선언 사이에는 빈 줄 1줄을 유지합니다.
-- **`rustdoc`과 주석 문체**: 크레이트 루트(`src/lib.rs`)에는 `//!` 역할 요약을, 공개 타입·트레이트·함수에는 `///` 한 문장 요약을 남깁니다. 저장소의 주석과 문서 본문은 `~합니다.` 합쇼체로 통일합니다. `mise run doc`(`RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps`)으로 깨진 링크를 차단합니다.
+- **`rustdoc`과 주석 문체**: 저장소의 주석과 문서 본문은 `~합니다.` 합쇼체로 통일합니다. `mise run doc`(`RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps`)으로 깨진 링크를 차단합니다.
 - **테스트 임시 자원 정리**: 파일·디렉터리를 생성하는 테스트는 실패 시에도 잔여물이 남지 않도록 `Drop` 가드(RAII)로 자동 정리합니다.
   - 비-Windows 환경의 `crates/platform/src/instance.rs` 테스트는 가드를 해제해도 잠금 파일을 남깁니다. 파일을 지우면 기존 파일을 연 프로세스와 같은 경로에 새 파일을 만든 프로세스가 서로 다른 파일을 잠가 중복 실행을 막지 못할 수 있습니다.
+
+### TSDoc과 `rustdoc` 문서화 가이드
+
+TSDoc의 `/** ... */`에 해당하는 `rustdoc` 주석은 설명할 대상에 따라 구분합니다.
+
+- 크레이트 루트(`src/lib.rs`)와 주요 모듈 상단에는 `//!`로 역할을 요약합니다.
+- 공개 타입·트레이트·함수·메서드·구조체 필드·열거형 변형의 선언 바로 위에는 `///`로 목적을 한 문장으로 요약합니다. 관련 타입이나 오류는 ``[`Type`]`` 형식의 intra-doc 링크로 연결합니다.
+
+요약과 상세 설명 뒤에는 해당하는 표준 절을 다음 순서로 작성합니다.
+
+- `# Examples`에는 대표 사용법과 기대 결과를 실행 가능한 예제(doctest)로 작성합니다.
+- `# Errors`에는 `Result`를 반환하는 함수가 어떤 조건에서 각 `Err` 변형을 반환하는지 설명합니다.
+- `# Panics`에는 패닉이 발생하는 조건을 명시합니다.
+- `# Safety`에는 `unsafe fn`을 호출하는 쪽에서 보장해야 할 조건을 명시합니다.
+
+`cargo nextest`는 doctest를 실행하지 않으므로 `# Examples`를 추가하거나 수정하면 `cargo test --locked --workspace --doc`으로 예제를 별도로 검증합니다.
+세부 문법과 문서 린트 구성은 [`rustdoc` 참고](../.agents/skills/rust/references/rustdoc.md)에서 확인합니다.
 
 ### UI·문서 통일 용어
 
