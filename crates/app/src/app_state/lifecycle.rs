@@ -1,0 +1,253 @@
+//! 허브와 메모 창의 수명 주기를 관리하고 플랫폼 이벤트를 처리합니다.
+
+use std::ops::ControlFlow;
+
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context};
+use time::OffsetDateTime;
+
+use sticky_memo_domain::{Note, NoteId, NotePatch, StickyColor, WindowBounds};
+use sticky_memo_platform::PlatformEvent;
+
+use super::{
+    AppStore,
+    errors::{NoteErrorAction, StoreErrorKind},
+    placement,
+    windows::WindowTarget,
+};
+use crate::{hub_view::NoteHubView, sticky_view::StickyNoteView};
+
+/// 열림 상태 복원과 전체 메모 열기를 구분합니다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenMode {
+    RestoreOpen,
+    All,
+}
+
+impl OpenMode {
+    /// 전체 목록의 역순으로 열 대상 메모를 선택합니다.
+    fn ids_to_open(self, notes: &[Note]) -> Vec<NoteId> {
+        notes
+            .iter()
+            .rev()
+            .filter(|note| self == Self::All || note.is_open)
+            .map(|note| note.id)
+            .collect()
+    }
+}
+
+impl AppStore {
+    /// 열린 메모 창과 생성 중인 메모 창의 수에 따라 위치를 조정해 새 메모를 엽니다.
+    pub(crate) fn create_and_open_note(&mut self, color: StickyColor, cx: &mut Context<'_, Self>) {
+        let mut note = Note::new("", color, OffsetDateTime::now_utc());
+        let position = placement::next_position(self.windows.sticky_count_including_opening());
+        note.bounds.x = Some(position);
+        note.bounds.y = Some(position);
+        note.is_open = false;
+        match self.catalog.create(&note) {
+            Ok(id) => {
+                if self.is_load_failed() {
+                    self.reload_notes(cx);
+                } else {
+                    self.refresh();
+                    cx.notify();
+                }
+                self.open_sticky_window(id, cx);
+            }
+            Err(error) => self.report(error, cx),
+        }
+    }
+
+    /// 비동기 창 생성에 실패하면 재시도를 허용하고 오류를 보고합니다.
+    fn watch_open<V: gpui_kit::Render>(
+        target: WindowTarget,
+        task: gpui_kit::Task<anyhow::Result<(AnyWindowHandle, gpui_kit::Entity<V>)>>,
+        cx: &Context<'_, Self>,
+    ) {
+        cx.spawn(async move |store, cx| {
+            if let Err(error) = task.await {
+                let _ = store.update(cx, |store, cx| {
+                    store.windows.cancel_open(target);
+                    store.report(error, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// 기존 메모 창을 활성화하거나 현재 모니터에 맞게 위치를 조정해 엽니다.
+    pub(crate) fn open_sticky_window(&mut self, id: NoteId, cx: &mut Context<'_, Self>) {
+        let Some(note) = self.note(id) else { return };
+        let bounds = note.bounds;
+        let target = WindowTarget::Sticky(id);
+        if !self.windows.begin_open(target, cx) {
+            return;
+        }
+        let (options, bounds) = placement::sticky_options(bounds, cx);
+        let store = cx.entity();
+        let task = gpui_kit::open_window(options, cx, move |window, cx| {
+            let view = cx.new(|cx| StickyNoteView::new(store.clone(), id, window, cx));
+            store.update(cx, |store, cx| {
+                let Some(note) = store.note(id) else {
+                    store.windows.cancel_open(target);
+                    window.remove_window();
+                    return;
+                };
+                let pinned = note.always_on_top;
+                let changed = !note.is_open || note.bounds != bounds;
+                store
+                    .windows
+                    .register_sticky(id, window.window_handle(), view.downgrade());
+                if changed
+                    && !store.save(
+                        id,
+                        &NotePatch {
+                            is_open: Some(true),
+                            bounds: Some(bounds),
+                            ..Default::default()
+                        },
+                        cx,
+                    )
+                {
+                    view.update(cx, |view, cx| view.open_save_failed(bounds, cx));
+                }
+                if pinned && let Err(message) = store.set_always_on_top(id, true, window, cx) {
+                    view.update(cx, |view, cx| view.pin_failed(true, message, cx));
+                }
+                cx.notify();
+            });
+            view
+        });
+        Self::watch_open(target, task, cx);
+    }
+
+    fn open_notes(&mut self, mode: OpenMode, cx: &mut Context<'_, Self>) {
+        for id in mode.ids_to_open(self.catalog.all()) {
+            self.open_sticky_window(id, cx);
+        }
+    }
+
+    /// 이전에 열린 상태로 저장된 메모 창을 복원합니다.
+    pub(crate) fn open_all_restored_notes(&mut self, cx: &mut Context<'_, Self>) {
+        self.open_notes(OpenMode::RestoreOpen, cx);
+    }
+
+    /// 허브 창을 열거나 기존 창을 활성화합니다.
+    pub(crate) fn open_or_focus_hub(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.windows.begin_open(WindowTarget::Hub, cx) {
+            return;
+        }
+        let options = placement::hub_options(cx);
+        let store = cx.entity();
+        let task = gpui_kit::open_window(options, cx, move |window, cx| {
+            store.update(cx, |store, _| {
+                store.windows.register_hub(window.window_handle());
+            });
+            cx.new(|cx| NoteHubView::new(store, window, cx))
+        });
+        Self::watch_open(WindowTarget::Hub, task, cx);
+    }
+
+    /// 닫힘 상태와 마지막 유효 좌표를 저장한 후에만 창 추적을 종료합니다.
+    pub(crate) fn close_sticky_window(
+        &mut self,
+        id: NoteId,
+        bounds: Option<WindowBounds>,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        if !self.windows.is_open(id) {
+            return true;
+        }
+        let patch = NotePatch {
+            is_open: Some(false),
+            bounds,
+            ..Default::default()
+        };
+        if !self.save(id, &patch, cx) {
+            return false;
+        }
+        self.windows.remove_sticky(id);
+        true
+    }
+
+    /// 창이 직접 제거된 경우에도 이전 창의 핸들을 정리합니다.
+    pub(crate) fn forget_window(&mut self, window: gpui_kit::WindowId, cx: &mut Context<'_, Self>) {
+        self.windows.forget(window);
+        cx.notify();
+    }
+
+    /// 메모를 소프트 삭제하고 열린 편집기 창을 닫습니다.
+    pub(crate) fn soft_delete_note(&mut self, id: NoteId, cx: &mut Context<'_, Self>) {
+        if !self.flush_window(id, cx) {
+            return;
+        }
+        let result = self.catalog.soft_delete(id);
+        if !self.finish_note_action(id, NoteErrorAction::Delete, result) {
+            cx.notify();
+            return;
+        }
+        self.resolve(StoreErrorKind::Pin(id));
+        if let Some(handle) = self.windows.remove_sticky(id) {
+            // 삭제 버튼을 누른 창 자체의 이벤트 처리가 끝난 뒤 닫습니다.
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            });
+        }
+        cx.notify();
+    }
+
+    /// 모든 편집기를 저장한 경우에만 앱을 종료합니다.
+    fn request_quit(&mut self, cx: &mut App) {
+        if self.flush_all(cx) {
+            cx.quit();
+        }
+    }
+
+    /// 열려 있는 허브를 닫고, 닫을 창이 없으면 허브를 엽니다.
+    fn toggle_hub_window(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.windows.take_hub()
+            && handle
+                .update(cx, |_, window, _| window.remove_window())
+                .is_ok()
+        {
+            return;
+        }
+        self.open_or_focus_hub(cx);
+    }
+
+    /// 종료 요청을 받으면 이번 폴링에서 남은 이벤트 처리를 중단합니다.
+    pub(super) fn handle_platform_event(
+        &mut self,
+        event: PlatformEvent,
+        cx: &mut Context<'_, Self>,
+    ) -> ControlFlow<()> {
+        match event {
+            PlatformEvent::NewNote => self.create_and_open_note(StickyColor::default(), cx),
+            PlatformEvent::ShowHub => self.open_or_focus_hub(cx),
+            PlatformEvent::ToggleHub => self.toggle_hub_window(cx),
+            PlatformEvent::ShowAllNotes => self.open_notes(OpenMode::All, cx),
+            PlatformEvent::Quit => {
+                self.request_quit(cx);
+                return ControlFlow::Break(());
+            }
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restore_skips_closed_notes_and_opens_oldest_first() {
+        let open = Note::new("열림", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
+        let mut closed = Note::new("닫힘", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
+        closed.is_open = false;
+        let notes = [closed, open];
+        assert_eq!(OpenMode::RestoreOpen.ids_to_open(&notes), [notes[1].id]);
+        assert_eq!(
+            OpenMode::All.ids_to_open(&notes),
+            [notes[1].id, notes[0].id]
+        );
+    }
+}

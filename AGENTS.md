@@ -63,8 +63,8 @@ sticky-memo-app (crates/app)         GPUI(gpui-kit) 멀티 창 UI, 상태 조율
 ## UI·디자인 규칙
 
 - UI·색상·타이포그래피·여백·마크다운 렌더링·화면 문구를 수정하기 전에 [docs/design.md](docs/design.md)와 [UI·문서 통일 용어](docs/conventions.md#ui문서-통일-용어)를 확인합니다.
-- 디자인 기준이나 토큰을 바꾸면 `crates/app/src/theme.rs`, WCAG 대비 테스트, [docs/design.md](docs/design.md)를 함께 갱신합니다.
-- `crates/domain`은 색상 식별자(`StickyColor`)만 소유합니다. 화면 색상·타이포그래피·반경·여백 토큰은 `crates/app/src/theme.rs`에만 둡니다.
+- 디자인 기준이나 토큰을 바꾸면 `crates/app/src/theme.rs`(및 `theme/*.rs`), WCAG 대비 테스트, [docs/design.md](docs/design.md)를 함께 갱신합니다.
+- `crates/domain`은 색상 식별자(`StickyColor`)만 소유합니다. 화면 색상·타이포그래피·반경·여백 토큰은 `crates/app/src/theme` 모듈에만 둡니다.
 - 뷰 파일에 원시 RGB/RGBA 리터럴이나 중복 스타일 상수를 넣지 않습니다.
 
 GPUI와 Windows에서 UI 회귀를 방지하기 위해 다음 규칙을 지킵니다.
@@ -81,5 +81,5 @@ GPUI와 Windows에서 UI 회귀를 방지하기 위해 다음 규칙을 지킵�
 
 1. `mise run fix`로 포맷·자동 수정을 정리합니다.
 2. 계약이나 구조가 바뀌었으면 관련 문서(`README.md`, `docs/`)와 테스트를 함께 갱신합니다.
-3. `mise run check` 전체 통과를 확인합니다. UI를 변경했으면 `theme.rs`의 대비·스타일 테스트 통과 여부도 확인합니다. CI([ci.yml](.github/workflows/ci.yml))는 `windows-latest`와 `macos-latest`에서 동일한 `mise run check`를 실행합니다.
+3. `mise run check` 전체 통과를 확인합니다. UI를 변경했으면 `theme` 모듈의 대비·스타일 테스트 통과 여부도 확인합니다. CI([ci.yml](.github/workflows/ci.yml))는 `windows-latest`와 `macos-latest`에서 동일한 `mise run check`를 실행합니다.
 4. Windows 전용 코드(`#[cfg(target_os = "windows")]`)나 여러 플랫폼에서 공통으로 사용하는 GPUI 화면을 변경하고 Windows 실기에서 확인하지 못했다면, 교차 Clippy 정적 검증 결과와 구분해 미검증 범위(DPI 배율, Light/Dark 전환, 한글 IME, 타이틀바 버튼 등)와 사유를 보고합니다.

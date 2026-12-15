@@ -11,7 +11,7 @@
 
 ## 2. 색상 토큰 체계
 
-디자인 토큰과 구현의 대응 관계는 [theme.rs](../crates/app/src/theme.rs)에서 확인할 수 있습니다. 색상 뒤의 백분율은 불투명도를 나타냅니다.
+디자인 토큰은 [theme.rs](../crates/app/src/theme.rs)에 정의합니다. [theme/palette.rs](../crates/app/src/theme/palette.rs)는 색상 팔레트, [theme/contrast.rs](../crates/app/src/theme/contrast.rs)는 WCAG 대비 계산, [theme/buttons.rs](../crates/app/src/theme/buttons.rs)는 버튼 상태별 색상, [theme/editor.rs](../crates/app/src/theme/editor.rs)는 편집기·마크다운 미리보기 스타일을 담당합니다. 색상 뒤의 백분율은 불투명도를 나타냅니다.
 
 ### 2.1 허브 창 표면
 

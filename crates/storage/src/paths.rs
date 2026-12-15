@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn portable_overrides_environment_and_standard() {
-        let dir = crate::TestTempDir::new();
+        let dir = crate::test_temp_dir::TestTempDir::new();
         let exe = dir.path();
         let resolve = |flag, env| {
             resolve_data_paths_with(flag, Ok(exe.join("app")), env, Some(Path::new("standard")))

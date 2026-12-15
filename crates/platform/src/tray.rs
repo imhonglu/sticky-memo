@@ -58,9 +58,11 @@ fn drain_menu_events(
     menu_events: &HashMap<MenuId, PlatformEvent>,
     events: &mut Vec<PlatformEvent>,
 ) {
-    while let Ok(item) = receiver.try_recv() {
-        events.extend(menu_events.get(&item.id).copied());
-    }
+    events.extend(
+        receiver
+            .try_iter()
+            .filter_map(|item| menu_events.get(&item.id).copied()),
+    );
 }
 
 fn tray_error(error: impl fmt::Display) -> PlatformError {

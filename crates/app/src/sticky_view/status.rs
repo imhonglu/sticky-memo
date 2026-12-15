@@ -10,6 +10,7 @@ use gpui_kit::{Context, Div, Window, assets::IconName, div, prelude::*, px};
 use sticky_memo_domain::{ChecklistStats, StickyColor};
 
 use super::StickyNoteView;
+use crate::app_state::{COLOR_SAVE_ERROR, SAVE_ERROR};
 use crate::theme::{
     StickyThemeColors, radius, spacing, sticky_error_action_button, sticky_icon_button, typography,
 };
@@ -29,7 +30,7 @@ impl ActionError {
     fn message(&self) -> &'static str {
         match self {
             Self::Pin { message, .. } => message,
-            Self::Color(_) => "메모 색상을 저장하지 못했습니다.",
+            Self::Color(_) => COLOR_SAVE_ERROR,
             Self::Task(_) => "체크박스를 변경하지 못했습니다.",
         }
     }
@@ -70,7 +71,7 @@ impl StickyNoteView {
         let message = match action {
             Some(error) => error.message(),
             None if self.save_state.close_failed() => "메모를 닫지 못했습니다.",
-            None => "저장하지 못했습니다.",
+            None => SAVE_ERROR,
         };
         let retry = |id| {
             Button::new(id)

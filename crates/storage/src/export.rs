@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn failed_fallback_removes_only_its_own_partial_file() {
-        let dir = crate::TestTempDir::new();
+        let dir = crate::test_temp_dir::TestTempDir::new();
         let path = dir.path().join("note.md");
         let result = write_fallback(&path, |file| {
             file.write_all(b"partial")?;
@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn exports_active_notes_without_overwriting_matching_titles() {
-        let dir = crate::TestTempDir::new();
+        let dir = crate::test_temp_dir::TestTempDir::new();
         let now = OffsetDateTime::UNIX_EPOCH;
         let mut first = Note::new("# 계획/일정:?\n본문", StickyColor::Rose, now);
         first.id = "01234567-0000-7000-8000-000000000001".parse().unwrap();
