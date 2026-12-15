@@ -11,9 +11,12 @@ const CURRENT_SCHEMA_VERSION: i64 = 1;
 /// 지원하지 않는 버전이거나 SQL 실행에 실패하면 오류를 반환합니다.
 pub(crate) fn run_migrations(conn: &mut Connection) -> Result<(), StorageError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let version: i64 = tx.pragma_query_one(None, "user_version")?;
     match version {
-        0 => tx.execute_batch(V1)?,
+        0 => {
+            tx.execute_batch(V1)?;
+            tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+        }
         CURRENT_SCHEMA_VERSION => {}
         found => {
             return Err(StorageError::UnsupportedSchemaVersion {
@@ -58,7 +61,6 @@ WHEN old.body IS NOT new.body OR old.rowid != new.rowid BEGIN
     INSERT INTO notes_fts(notes_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
     INSERT INTO notes_fts(rowid, body) VALUES (new.rowid, new.body);
 END;
-PRAGMA user_version = 1;
 ";
 
 #[cfg(test)]
@@ -79,8 +81,11 @@ mod tests {
                     supported: CURRENT_SCHEMA_VERSION
                 }) if found == version
             ));
+            assert_eq!(
+                conn.pragma_query_one::<i64>(None, "user_version").unwrap(),
+                version
+            );
             for (sql, expected) in [
-                ("PRAGMA user_version", version),
                 ("SELECT x FROM existing", 42),
                 ("SELECT count(*) FROM sqlite_schema", 1),
             ] {
@@ -102,14 +107,17 @@ mod tests {
         )
         .unwrap();
         run_migrations(&mut conn).unwrap();
-        for sql in [
-            "PRAGMA user_version",
-            "SELECT count(*) FROM notes_fts WHERE notes_fts MATCH '회의록'",
-        ] {
-            assert_eq!(
-                conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap(),
-                1
-            );
-        }
+        assert_eq!(
+            conn.pragma_query_one::<i64>(None, "user_version").unwrap(),
+            1
+        );
+        let count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM notes_fts WHERE notes_fts MATCH '회의록'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
     }
 }

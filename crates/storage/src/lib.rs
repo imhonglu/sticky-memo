@@ -16,5 +16,3 @@ pub use export::{export_note_markdown, export_notes_to_dir};
 pub use paths::{AppDataPaths, StorageMode, resolve_data_paths};
 pub use repository::NoteRepository;
 pub use sqlite::SqliteNoteRepository;
-#[cfg(test)]
-pub(crate) use test_temp_dir::TestTempDir;

@@ -1,5 +1,7 @@
 //! 필터와 FTS5로 검색 후보를 좁힌 뒤 메모 원문과 대조합니다.
 
+use std::borrow::Cow;
+
 use rusqlite::Connection;
 
 use sticky_memo_domain::{Note, NoteFilter};
@@ -11,7 +13,7 @@ use crate::error::StorageError;
 pub(super) fn list(conn: &Connection, filter: &NoteFilter) -> Result<Vec<Note>, StorageError> {
     let needle = filter.search.trim().to_lowercase();
     let mut sql = String::from("SELECT notes.* FROM notes WHERE 1");
-    let mut values = Vec::new();
+    let mut values: Vec<Cow<'_, str>> = Vec::new();
     if !filter.include_deleted {
         sql.push_str(" AND deleted_at IS NULL");
     }
@@ -20,11 +22,11 @@ pub(super) fn list(conn: &Connection, filter: &NoteFilter) -> Result<Vec<Note>, 
     }
     if let Some(color) = filter.color {
         sql.push_str(" AND color = ?");
-        values.push(color.as_str().to_owned());
+        values.push(Cow::Borrowed(color.as_str()));
     }
     if let Some(phrase) = trigram_phrase(&needle) {
         sql.push_str(" AND rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?)");
-        values.push(phrase);
+        values.push(Cow::Owned(phrase));
     }
     sql.push_str(" ORDER BY updated_at DESC, id DESC");
     let mut stmt = conn.prepare(&sql)?;
@@ -41,7 +43,7 @@ pub(super) fn list(conn: &Connection, filter: &NoteFilter) -> Result<Vec<Note>, 
 }
 
 fn trigram_phrase(needle: &str) -> Option<String> {
-    if needle.contains('\0') || needle.chars().count() < 3 {
+    if needle.contains('\0') || needle.chars().nth(2).is_none() {
         return None;
     }
     // SQLite와 Rust의 유니코드 매핑 차이와 İ의 소문자 확장(i + 결합점)으로 인한 누락을 방지합니다.

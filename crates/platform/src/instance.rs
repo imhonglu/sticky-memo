@@ -93,8 +93,7 @@ mod win32 {
             #[expect(unsafe_code, reason = "Win32 FFI: 이름 있는 뮤텍스 생성 및 상태 확인")]
             // SAFETY: name은 호출 중 유효한 UTF-16 문자열이며 기본 보안 속성을 사용합니다.
             let (handle, status) = unsafe {
-                let handle = CreateMutexW(None, false, &name)
-                    .map_err(|err| std::io::Error::other(err.to_string()))?;
+                let handle = CreateMutexW(None, false, &name).map_err(std::io::Error::from)?;
                 (handle, GetLastError())
             };
             let guard = Self { handle };
@@ -144,14 +143,19 @@ mod tests {
 
         let id = format!("sticky-memo-process-{}", std::process::id());
         let _guard = SingleInstanceGuard::acquire(&id).unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "instance::tests::another_process_cannot_acquire_the_same_id",
             ])
             .env(CHILD_ID, id)
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success());
+        assert!(output.status.success(), "{output:?}");
+        // --exact에 일치하는 테스트가 없어도 자식 프로세스는 정상 종료합니다.
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
     }
 }

@@ -108,11 +108,12 @@ fn drain_hotkey_events(
     hotkey_events: &HashMap<u32, PlatformEvent>,
     events: &mut Vec<PlatformEvent>,
 ) {
-    while let Ok(key) = receiver.try_recv() {
-        if key.state() == HotKeyState::Pressed {
-            events.extend(hotkey_events.get(&key.id()).copied());
-        }
-    }
+    events.extend(
+        receiver
+            .try_iter()
+            .filter(|key| key.state() == HotKeyState::Pressed)
+            .filter_map(|key| hotkey_events.get(&key.id()).copied()),
+    );
 }
 
 #[cfg(test)]
