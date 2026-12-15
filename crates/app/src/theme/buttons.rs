@@ -1,11 +1,8 @@
 //! 허브 창과 스티키 창의 버튼에 상태별 색상을 적용합니다.
 
-use gpui_kit::{
-    App, Hsla,
-    component::{ActiveTheme as _, button::ButtonCustomVariant},
-};
+use gpui_kit::{App, Hsla, component::button::ButtonCustomVariant};
 
-use super::palette::{StickyThemeColors, hub_surface};
+use super::palette::{HubSurface, StickyThemeColors};
 
 /// 선택 상태에 맞춰 메모 도구 모음의 아이콘 버튼 스타일을 구성합니다.
 pub(crate) fn sticky_icon_button(
@@ -42,14 +39,8 @@ pub(crate) fn sticky_error_action_button(
         .active(theme.danger.opacity(0.22))
 }
 
-/// 허브 배경의 밝기에 맞춰 오류와 삭제에 사용할 색상을 선택합니다.
-pub(crate) fn hub_danger(is_dark: bool) -> Hsla {
-    hub_surface(is_dark).danger
-}
-
 /// 허브 카드의 삭제 버튼에 허브 테마의 위험 색상을 적용합니다.
-pub(crate) fn hub_danger_button(cx: &App) -> ButtonCustomVariant {
-    let hub = hub_surface(cx.theme().is_dark());
+pub(crate) fn hub_danger_button(hub: &HubSurface, cx: &App) -> ButtonCustomVariant {
     danger_button(hub.muted_text, hub.danger, hub.danger_bg, cx)
 }
 

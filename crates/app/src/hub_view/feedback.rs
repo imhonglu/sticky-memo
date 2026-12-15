@@ -1,19 +1,16 @@
 //! 메모 목록의 빈 상태와 오류 배너를 구분하고 복구 동작을 제공합니다.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _,
+    Sizable as _,
     button::{Button, ButtonVariants as _},
 };
 use gpui_kit::{Context, Div, div, prelude::*, px};
 
 use super::{NoteHubView, caption, card_title, preview_text};
 use crate::{
-    app_state::AppStore,
-    theme::{self, HubSurface, radius},
+    app_state::{AppStore, CATALOG_LOAD_ERROR},
+    theme::{HubSurface, radius},
 };
-
-// AppStore는 오류 종류를 노출하지 않으므로 목록 오류만 이 문구로 식별합니다.
-const LOAD_ERROR: &str = "메모 목록을 불러오지 못했습니다.";
 
 /// 표시할 메모가 없는 이유를 구분합니다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,17 +44,21 @@ impl EmptyState {
 }
 
 /// 빈 상태에서 이미 안내한 목록 오류만 배너에서 제외합니다.
-pub(super) fn banner_error(empty: Option<EmptyState>, error: Option<&str>) -> Option<&str> {
-    error.filter(|&message| empty != Some(EmptyState::LoadFailed) || message != LOAD_ERROR)
+pub(super) fn banner_error(
+    empty: Option<EmptyState>,
+    error: Option<&str>,
+    is_catalog_load: bool,
+) -> Option<&str> {
+    error.filter(|_| empty != Some(EmptyState::LoadFailed) || !is_catalog_load)
 }
 
 impl NoteHubView {
-    fn reload_button(id: &'static str, cx: &Context<'_, Self>) -> Button {
+    fn reload_button(id: &'static str, hub: &HubSurface, cx: &Context<'_, Self>) -> Button {
         Button::new(id)
             .xsmall()
             .ghost()
             .rounded(px(radius::CONTROL))
-            .text_color(theme::hub_danger(cx.theme().is_dark()))
+            .text_color(hub.danger)
             .label("다시 불러오기")
             .on_click(cx.listener(|this, _, _, cx| {
                 this.store.update(cx, AppStore::reload_notes);
@@ -85,7 +86,7 @@ impl NoteHubView {
             .gap_1()
             .child(div().flex_1().min_w_0().child(error))
             .when(load_failed, |banner| {
-                banner.child(Self::reload_button("reload-notes", cx))
+                banner.child(Self::reload_button("reload-notes", hub, cx))
             })
             .child(
                 Button::new("dismiss-error")
@@ -112,8 +113,8 @@ impl NoteHubView {
         match state {
             EmptyState::LoadFailed => empty
                 .child(card_title(hub).child("메모를 다시 불러오세요"))
-                .child(caption().text_color(hub.danger).child(LOAD_ERROR))
-                .child(Self::reload_button("reload-empty-notes", cx)),
+                .child(caption().text_color(hub.danger).child(CATALOG_LOAD_ERROR))
+                .child(Self::reload_button("reload-empty-notes", hub, cx)),
             EmptyState::NoNotes => empty
                 .child(card_title(hub).child("아직 메모가 없습니다"))
                 .child(
@@ -161,13 +162,24 @@ mod tests {
     fn empty_load_failure_only_replaces_the_catalog_error_banner() {
         let empty = EmptyState::for_list(0, 0, true, true);
         assert_eq!(empty, Some(EmptyState::LoadFailed));
-        assert_eq!(banner_error(empty, Some(LOAD_ERROR)), None);
+        let catalog = Some(CATALOG_LOAD_ERROR);
         let other = Some("작업을 완료하지 못했습니다.");
-        assert_eq!(banner_error(empty, other), other);
-        assert_eq!(banner_error(Some(EmptyState::NoNotes), other), other);
+        assert_eq!(banner_error(empty, catalog, true), None);
+        assert_eq!(banner_error(empty, other, true), None);
+        assert_eq!(banner_error(empty, catalog, false), catalog);
+        assert_eq!(banner_error(empty, other, false), other);
+        assert_eq!(banner_error(empty, None, false), None);
 
         let populated = EmptyState::for_list(1, 1, false, true);
         assert_eq!(populated, None);
-        assert_eq!(banner_error(populated, Some(LOAD_ERROR)), Some(LOAD_ERROR));
+        for state in [
+            Some(EmptyState::NoNotes),
+            Some(EmptyState::NoMatches),
+            populated,
+        ] {
+            assert_eq!(banner_error(state, catalog, true), catalog);
+            assert_eq!(banner_error(state, other, false), other);
+            assert_eq!(banner_error(state, None, false), None);
+        }
     }
 }

@@ -24,8 +24,8 @@ use sticky_memo_domain::NoteId;
 pub(crate) use self::save::PendingEdit;
 use self::{save::EditorSaveState, status::ActionError};
 use crate::{
-    NewStickyNote, ToggleAlwaysOnTop, TogglePreview,
     app_state::AppStore,
+    shortcuts::{NewStickyNote, ToggleAlwaysOnTop, TogglePreview},
     theme::{self, spacing, sticky_editor_style, sticky_markdown_style, sticky_theme, typography},
 };
 

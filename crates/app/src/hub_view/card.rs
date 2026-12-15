@@ -68,7 +68,7 @@ impl NoteHubView {
         let stats = note.checklist_stats();
         let preview = note.preview();
         let content = div()
-            .id(SharedString::from(id.to_string()))
+            .id("note-content")
             .flex_1()
             .min_w_0()
             .px_3()
@@ -101,7 +101,7 @@ impl NoteHubView {
             });
         let delete = Button::new(SharedString::from(format!("delete-{id}")))
             .small()
-            .custom(hub_danger_button(cx))
+            .custom(hub_danger_button(hub, cx))
             .rounded(px(radius::CONTROL))
             .icon(IconName::Trash)
             .tooltip("삭제")
@@ -110,6 +110,7 @@ impl NoteHubView {
                     .update(cx, |store, cx| store.soft_delete_note(id, cx));
             }));
         div()
+            .id(*note.id.as_uuid())
             .mb_2()
             .rounded(px(radius::CARD))
             .overflow_hidden()

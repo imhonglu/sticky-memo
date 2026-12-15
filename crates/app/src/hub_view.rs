@@ -14,25 +14,23 @@ use gpui_kit::{
     Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Render, Subscription, Window, div,
     prelude::*, px,
 };
-use time::UtcOffset;
 
 use self::feedback::{EmptyState, banner_error};
 use crate::{
-    FocusSearch, NewStickyNote,
     app_state::AppStore,
-    relative_time::local_now,
+    shortcuts::{FocusSearch, NewStickyNote},
     theme::{self, HubSurface, typography},
 };
 
 /// 배지와 보조 문구에 공통 캡션 서식을 적용합니다.
-pub(super) fn caption() -> Div {
+fn caption() -> Div {
     div()
         .text_size(px(typography::CAPTION_SIZE))
         .line_height(px(typography::CAPTION_LINE_HEIGHT))
 }
 
 /// 메모 카드와 빈 상태의 제목 서식을 적용합니다.
-pub(super) fn card_title(hub: &HubSurface) -> Div {
+fn card_title(hub: &HubSurface) -> Div {
     div()
         .text_size(px(typography::CARD_TITLE_SIZE))
         .line_height(px(typography::CARD_TITLE_LINE_HEIGHT))
@@ -41,7 +39,7 @@ pub(super) fn card_title(hub: &HubSurface) -> Div {
 }
 
 /// 메모 요약과 검색 결과 안내에 본문 서식을 적용합니다.
-pub(super) fn preview_text(hub: &HubSurface) -> Div {
+fn preview_text(hub: &HubSurface) -> Div {
     div()
         .text_size(px(typography::CARD_PREVIEW_SIZE))
         .line_height(px(typography::CARD_PREVIEW_LINE_HEIGHT))
@@ -52,7 +50,6 @@ pub(super) fn preview_text(hub: &HubSurface) -> Div {
 pub(crate) struct NoteHubView {
     store: Entity<AppStore>,
     focus: FocusHandle,
-    local_offset: UtcOffset,
     search_input: Entity<InputState>,
     pinned_only: bool,
     _subscriptions: Vec<Subscription>,
@@ -104,7 +101,6 @@ impl NoteHubView {
         focus.focus(window, cx);
         Self {
             focus,
-            local_offset: store.read(cx).now_local().offset(),
             store,
             search_input,
             pinned_only: false,
@@ -125,10 +121,11 @@ impl Render for NoteHubView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let hub = theme::hub_surface(cx.theme().is_dark());
         let store = self.store.read(cx);
-        let filtered =
-            self.pinned_only || store.filter().color.is_some() || !store.filter().search.is_empty();
+        let filtered = self.pinned_only
+            || store.filter().color.is_some()
+            || !store.filter().search.trim().is_empty();
         let load_failed = store.is_load_failed();
-        let now = local_now(self.local_offset);
+        let now = store.now_local();
         let mut visible = 0;
         let mut list = div().id("notes").flex_1().min_h_0().overflow_y_scroll();
         for note in store.notes() {
@@ -147,7 +144,11 @@ impl Render for NoteHubView {
             ));
         }
         let empty = EmptyState::for_list(visible, store.total(), filtered, load_failed);
-        let banner = banner_error(empty, store.last_error());
+        let banner = banner_error(
+            empty,
+            store.last_error(),
+            store.is_last_error_catalog_load(),
+        );
         div()
             .size_full()
             .flex()

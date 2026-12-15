@@ -11,8 +11,7 @@ use gpui_kit::{
 };
 
 pub(crate) use buttons::{
-    hub_danger, hub_danger_button, sticky_danger_button, sticky_error_action_button,
-    sticky_icon_button,
+    hub_danger_button, sticky_danger_button, sticky_error_action_button, sticky_icon_button,
 };
 pub(crate) use contrast::open_indicator_on_hub;
 pub(crate) use editor::{sticky_editor_style, sticky_markdown_style};
@@ -20,18 +19,18 @@ pub(crate) use palette::{HubSurface, StickyThemeColors, color_label, hub_surface
 
 /// 마크다운과 두 창의 글자 크기와 행간을 픽셀 단위로 정의합니다.
 pub(crate) mod typography {
-    pub(crate) const MD_H1_SIZE: f32 = 18.0;
-    pub(crate) const MD_H1_LINE_HEIGHT: f32 = 24.0;
-    pub(crate) const MD_H2_SIZE: f32 = 16.0;
-    pub(crate) const MD_H2_LINE_HEIGHT: f32 = 22.0;
-    pub(crate) const MD_H3_SIZE: f32 = 14.0;
-    pub(crate) const MD_H3_LINE_HEIGHT: f32 = 20.0;
-    pub(crate) const MD_H4_SIZE: f32 = 14.0;
-    pub(crate) const MD_H4_LINE_HEIGHT: f32 = 20.0;
-    pub(crate) const MD_H5_SIZE: f32 = 14.0;
-    pub(crate) const MD_H5_LINE_HEIGHT: f32 = 20.0;
-    pub(crate) const MD_H6_SIZE: f32 = 13.0;
-    pub(crate) const MD_H6_LINE_HEIGHT: f32 = 18.0;
+    pub(super) const MD_H1_SIZE: f32 = 18.0;
+    pub(super) const MD_H1_LINE_HEIGHT: f32 = 24.0;
+    pub(super) const MD_H2_SIZE: f32 = 16.0;
+    pub(super) const MD_H2_LINE_HEIGHT: f32 = 22.0;
+    pub(super) const MD_H3_SIZE: f32 = 14.0;
+    pub(super) const MD_H3_LINE_HEIGHT: f32 = 20.0;
+    pub(super) const MD_H4_SIZE: f32 = 14.0;
+    pub(super) const MD_H4_LINE_HEIGHT: f32 = 20.0;
+    pub(super) const MD_H5_SIZE: f32 = 14.0;
+    pub(super) const MD_H5_LINE_HEIGHT: f32 = 20.0;
+    pub(super) const MD_H6_SIZE: f32 = 13.0;
+    pub(super) const MD_H6_LINE_HEIGHT: f32 = 18.0;
     pub(crate) const BODY_SIZE: f32 = 14.0;
     pub(crate) const BODY_LINE_HEIGHT: f32 = 22.0;
     pub(crate) const TITLE_HUB_SIZE: f32 = 14.0;
@@ -40,8 +39,8 @@ pub(crate) mod typography {
     pub(crate) const CARD_TITLE_LINE_HEIGHT: f32 = 20.0;
     pub(crate) const CARD_PREVIEW_SIZE: f32 = 13.0;
     pub(crate) const CARD_PREVIEW_LINE_HEIGHT: f32 = 19.0;
-    pub(crate) const CODE_SIZE: f32 = 13.0;
-    pub(crate) const CODE_LINE_HEIGHT: f32 = 20.0;
+    pub(super) const CODE_SIZE: f32 = 13.0;
+    pub(super) const CODE_LINE_HEIGHT: f32 = 20.0;
     pub(crate) const CAPTION_SIZE: f32 = 12.0;
     pub(crate) const CAPTION_LINE_HEIGHT: f32 = 16.0;
 }

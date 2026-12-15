@@ -221,14 +221,6 @@ impl NoteHubView {
         // set_value는 Change 이벤트를 보내지 않으므로 저장소의 검색어도 직접 비웁니다.
         self.search_input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.store.update(cx, |store, cx| {
-            if store.filter().color.is_some() {
-                store.set_color_filter(None, cx);
-            }
-            if !store.filter().search.is_empty() {
-                store.set_search(String::new(), cx);
-            }
-        });
-        cx.notify();
+        self.store.update(cx, AppStore::reset_filters);
     }
 }

@@ -152,6 +152,16 @@ impl AppStore {
         cx.notify();
     }
 
+    /// 색상과 검색어를 함께 초기화하고 허브 목록을 한 번만 갱신합니다.
+    pub(crate) fn reset_filters(&mut self, cx: &mut Context<'_, Self>) {
+        let result = self.catalog.set_filter(|filter| {
+            filter.color = None;
+            filter.search.clear();
+        });
+        self.finish_search(result);
+        cx.notify();
+    }
+
     /// 트레이와 전역 단축키에서 전달된 이벤트를 순서대로 처리합니다.
     pub(crate) fn poll_platform_events(&mut self, cx: &mut Context<'_, Self>) {
         for event in self.bridge.poll_events() {

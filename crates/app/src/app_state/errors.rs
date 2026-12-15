@@ -57,6 +57,13 @@ impl AppStore {
         self.errors.last().map(|error| error.message)
     }
 
+    /// 마지막 오류가 전체 메모 목록 조회 실패인지 확인합니다.
+    pub(crate) fn is_last_error_catalog_load(&self) -> bool {
+        self.errors
+            .last()
+            .is_some_and(|error| error.kind == StoreErrorKind::CatalogLoad)
+    }
+
     /// 오류를 기록하고 허브에 표시할 메시지를 갱신합니다.
     pub(crate) fn report(&mut self, error: impl fmt::Display, cx: &mut Context<'_, Self>) {
         self.set_error(
@@ -139,6 +146,19 @@ mod tests {
             DesktopBridge::inactive(),
             UtcOffset::UTC,
         )
+    }
+
+    #[test]
+    fn last_catalog_error_depends_on_kind_even_with_identical_messages() -> anyhow::Result<()> {
+        let mut store = test_store(SqliteNoteRepository::open_in_memory()?);
+        assert!(!store.is_last_error_catalog_load());
+        store.show_error(StoreErrorKind::CatalogLoad, CATALOG_LOAD_ERROR);
+        assert!(store.is_last_error_catalog_load());
+        store.show_error(StoreErrorKind::General, CATALOG_LOAD_ERROR);
+        assert!(!store.is_last_error_catalog_load());
+        store.resolve(StoreErrorKind::General);
+        assert!(store.is_last_error_catalog_load());
+        Ok(())
     }
 
     #[test]

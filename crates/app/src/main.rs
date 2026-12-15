@@ -24,7 +24,6 @@ use sticky_memo_platform::{
 use sticky_memo_storage::{SqliteNoteRepository, resolve_data_paths};
 
 use crate::app_state::AppStore;
-pub(crate) use shortcuts::{FocusSearch, NewStickyNote, ToggleAlwaysOnTop, TogglePreview};
 
 fn main() -> Result<()> {
     let local_offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);

@@ -115,17 +115,18 @@ impl StickyNoteView {
                 LocalShortcut::ToggleAlwaysOnTop.label()
             ))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_pin(window, cx)));
-        let preview = button("preview", self.preview_body.is_some())
-            .selected(self.preview_body.is_some())
-            .toggled(self.preview_body.is_some())
-            .icon(if self.preview_body.is_some() {
+        let previewing = self.preview_body.is_some();
+        let preview = button("preview", previewing)
+            .selected(previewing)
+            .toggled(previewing)
+            .icon(if previewing {
                 IconName::Pencil
             } else {
                 IconName::Eye
             })
             .tooltip(format!(
                 "{} ({})",
-                if self.preview_body.is_some() {
+                if previewing {
                     "편집하기"
                 } else {
                     "미리보기"

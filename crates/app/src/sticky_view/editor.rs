@@ -49,10 +49,7 @@ impl StickyNoteView {
                 .read(cx)
                 .note(note_id)
                 .map_or("", |note| note.body.as_str());
-            editor
-                .placeholder("메모를 입력하세요.")
-                .default_value(body)
-                .soft_wrap(true)
+            editor.placeholder("메모를 입력하세요.").default_value(body)
         });
         let edits = cx.subscribe(&editor, |this, _, event: &InputEvent, cx| {
             // 미리보기의 체크박스 변경은 즉시 저장하므로 디바운스 대상에서 제외합니다.
