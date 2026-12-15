@@ -1,39 +1,81 @@
+//! 메모 조회와 변경, 휴지통 처리에 관한 저장소 계약을 정의합니다.
+
 use time::OffsetDateTime;
 
 use sticky_memo_domain::{Note, NoteFilter, NoteId, NotePatch};
 
 use crate::error::StorageError;
 
-/// 메모의 조회, 저장, 삭제 및 복원 작업을 정의합니다.
+/// [`Note`]의 조회, 저장, 삭제 및 복원 작업을 정의합니다.
+///
+/// [`Self::soft_delete`]로 휴지통에 옮긴 메모는 [`Self::restore`]로 복원할 수 있습니다.
+/// [`Self::purge`]로 영구 삭제하면 [`Self::get`]에서도 조회할 수 없습니다.
+///
+/// # Examples
+///
+/// ```rust
+/// use time::OffsetDateTime;
+///
+/// use sticky_memo_domain::{Note, NoteFilter, StickyColor};
+/// use sticky_memo_storage::{NoteRepository, SqliteNoteRepository, StorageError};
+///
+/// let repo = SqliteNoteRepository::open_in_memory()?;
+/// let now = OffsetDateTime::UNIX_EPOCH;
+/// let note = repo.create(&Note::new("장보기", StickyColor::Mint, now))?;
+///
+/// repo.soft_delete(note.id, now)?;
+/// assert!(repo.list(&NoteFilter::default())?.is_empty());
+/// assert!(repo.get(note.id)?.is_some_and(|saved| saved.is_deleted()));
+/// assert!(matches!(
+///     repo.soft_delete(note.id, now),
+///     Err(StorageError::InvalidNoteState(id)) if id == note.id
+/// ));
+///
+/// let restored = repo.restore(note.id, now)?;
+/// assert!(restored.is_open && !restored.is_deleted());
+/// assert_eq!(repo.list(&NoteFilter::default())?, [restored]);
+/// # Ok::<(), StorageError>(())
+/// ```
 pub trait NoteRepository {
-    /// 필터에 맞는 메모를 최근 수정 순으로 반환합니다.
-    /// 검색어의 앞뒤 공백을 제거하고 검색어와 본문을 소문자로 변환해 부분 일치를 확인합니다.
+    /// [`NoteFilter`]에 맞는 메모를 최근 수정 순으로 반환하고, 수정 시각이 같으면 ID 내림차순으로 정렬합니다.
+    ///
+    /// 기본 필터는 휴지통을 제외하고, [`NoteFilter::include_deleted`]를 켜면 휴지통도 포함합니다.
+    /// 검색어의 앞뒤 공백을 제거한 뒤 Rust의 [`str::to_lowercase()`]로 검색어와 본문을 소문자로 변환합니다.
+    /// 변환한 검색어가 본문의 부분 문자열인지 확인하며, 검색어가 비어 있으면 본문을 제한하지 않습니다.
     ///
     /// # Errors
     ///
-    /// 조회 또는 저장된 값의 변환에 실패하면 [`StorageError`]를 반환합니다.
+    /// 조회에 실패하면 [`StorageError::Sqlite`], 저장된 ID나 색상이 잘못되면 [`StorageError::Domain`],
+    /// 시각을 해석할 수 없으면 [`StorageError::InvalidTimestamp`]를 반환합니다.
     fn list(&self, filter: &NoteFilter) -> Result<Vec<Note>, StorageError>;
 
-    /// ID로 메모를 조회하고 일치하는 메모가 없으면 `None`을 반환합니다.
+    /// 휴지통을 포함해 [`NoteId`]로 메모를 조회하고 일치하는 메모가 없으면 `Ok(None)`을 반환합니다.
     ///
     /// # Errors
     ///
-    /// 조회 또는 저장된 값의 변환에 실패하면 [`StorageError`]를 반환합니다.
+    /// 조회에 실패하면 [`StorageError::Sqlite`], 저장된 ID나 색상이 잘못되면 [`StorageError::Domain`],
+    /// 시각을 해석할 수 없으면 [`StorageError::InvalidTimestamp`]를 반환합니다.
     fn get(&self, id: NoteId) -> Result<Option<Note>, StorageError>;
 
-    /// 새 메모를 저장하고 저장된 메모를 반환합니다.
+    /// 새 메모의 창 위치와 크기를 [`WindowBounds::sanitized`](sticky_memo_domain::WindowBounds::sanitized)로
+    /// 보정한 뒤 저장하고 그 결과를 반환합니다.
     ///
     /// # Errors
     ///
-    /// ID가 중복되거나 메모를 저장하지 못하면 [`StorageError`]를 반환합니다.
+    /// 시각을 변환할 수 없으면 [`StorageError::InvalidTimestamp`]를 반환합니다.
+    /// ID가 중복되거나 데이터베이스에 쓰지 못하면 [`StorageError::Sqlite`]를 반환합니다.
     fn create(&self, note: &Note) -> Result<Note, StorageError>;
 
-    /// 지정한 필드와 수정 시각을 갱신하고 변경된 메모를 반환합니다.
+    /// [`NotePatch`]에 지정한 필드만 변경하고 수정 시각을 `now`로 갱신한 메모를 반환합니다.
+    ///
+    /// `patch.bounds`가 `Some(...)`일 때만 [`WindowBounds::sanitized`](sticky_memo_domain::WindowBounds::sanitized)로
+    /// 창 위치와 크기를 보정합니다.
     ///
     /// # Errors
     ///
     /// 메모가 없으면 [`StorageError::NoteNotFound`], 휴지통에 있으면 [`StorageError::InvalidNoteState`]를 반환합니다.
-    /// 변경 사항의 저장 또는 조회에 실패하면 해당 저장소 오류를 반환합니다.
+    /// 저장된 ID나 색상이 잘못되면 [`StorageError::Domain`], 시각 변환에 실패하면
+    /// [`StorageError::InvalidTimestamp`], 쓰기나 조회에 실패하면 [`StorageError::Sqlite`]를 반환합니다.
     fn update(
         &self,
         id: NoteId,
@@ -41,26 +83,28 @@ pub trait NoteRepository {
         now: OffsetDateTime,
     ) -> Result<Note, StorageError>;
 
-    /// 메모를 닫고 휴지통으로 이동합니다.
+    /// 메모를 닫고 휴지통으로 이동하며 삭제 시각과 수정 시각을 `now`로 기록합니다.
     ///
     /// # Errors
     ///
     /// 메모가 없으면 [`StorageError::NoteNotFound`], 이미 휴지통에 있으면 [`StorageError::InvalidNoteState`]를 반환합니다.
-    /// 삭제 상태를 저장하지 못하면 해당 저장소 오류를 반환합니다.
+    /// 시각을 변환할 수 없으면 [`StorageError::InvalidTimestamp`], 삭제 상태를 저장하지 못하면
+    /// [`StorageError::Sqlite`]를 반환합니다.
     fn soft_delete(&self, id: NoteId, now: OffsetDateTime) -> Result<(), StorageError>;
 
-    /// 휴지통에서 메모를 복원하고 열린 상태로 반환합니다.
+    /// 휴지통에서 메모를 복원하고 수정 시각을 `now`로 갱신한 뒤 열린 상태로 반환합니다.
     ///
     /// # Errors
     ///
     /// 메모가 없으면 [`StorageError::NoteNotFound`], 휴지통에 없으면 [`StorageError::InvalidNoteState`]를 반환합니다.
-    /// 복원 또는 조회에 실패하면 해당 저장소 오류를 반환합니다.
+    /// 저장된 ID나 색상이 잘못되면 [`StorageError::Domain`], 시각 변환에 실패하면
+    /// [`StorageError::InvalidTimestamp`], 복원이나 조회에 실패하면 [`StorageError::Sqlite`]를 반환합니다.
     fn restore(&self, id: NoteId, now: OffsetDateTime) -> Result<Note, StorageError>;
 
     /// 휴지통 포함 여부와 관계없이 메모를 영구 삭제합니다.
     ///
     /// # Errors
     ///
-    /// 메모가 없거나 삭제에 실패하면 [`StorageError`]를 반환합니다.
+    /// 메모가 없으면 [`StorageError::NoteNotFound`], 삭제에 실패하면 [`StorageError::Sqlite`]를 반환합니다.
     fn purge(&self, id: NoteId) -> Result<(), StorageError>;
 }

@@ -1,19 +1,27 @@
+//! 메모 색상과 저장에 사용하는 소문자 식별자 사이의 변환을 정의합니다.
+
 use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::DomainError;
 
-/// 메모에 적용할 수 있는 색상을 정의합니다.
+/// 메모 색상을 식별하며 직렬화와 문자열 변환에 같은 소문자 이름을 사용합니다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StickyColor {
+    /// 기본 색상인 노랑을 `yellow`로 저장합니다.
     #[default]
     Yellow,
+    /// 민트를 `mint`로 저장합니다.
     Mint,
+    /// 하늘색을 `sky`로 저장합니다.
     Sky,
+    /// 라벤더를 `lavender`로 저장합니다.
     Lavender,
+    /// 로즈를 `rose`로 저장합니다.
     Rose,
+    /// 그래파이트를 `graphite`로 저장합니다.
     Graphite,
 }
 
@@ -28,7 +36,7 @@ impl StickyColor {
         Self::Graphite,
     ];
 
-    /// 저장에 사용하는 색상 이름을 반환합니다.
+    /// [`FromStr`]로 다시 읽을 수 있는 소문자 식별자를 반환합니다.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Yellow => "yellow",
@@ -50,6 +58,11 @@ impl fmt::Display for StickyColor {
 impl FromStr for StickyColor {
     type Err = DomainError;
 
+    /// 대소문자와 공백을 구분하여 저장된 색상 식별자를 해석합니다.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::as_str`]이 반환하는 이름과 일치하지 않으면 [`DomainError::InvalidColor`]를 반환합니다.
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::ALL
             .into_iter()

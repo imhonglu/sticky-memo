@@ -34,7 +34,7 @@ flowchart TD
 | --- | --- | --- |
 | `sticky-memo-domain` | 값 모델(`Note`, `NoteId`(UUID v7), `StickyColor`, `WindowBounds`, `MonitorRect`), 메모 상태 전이 조건, 체크리스트 집계·토글, 창 좌표 보정·모니터 선택 | 화면 표현 정책, OS API, SQL, 파일 I/O, GPUI 타입, `unsafe` |
 | `sticky-memo-storage` | `NoteRepository` 트레이트, SQLite WAL과 `busy_timeout`, `user_version` 마이그레이션, FTS5 trigram 검색, 설치형·포터블 경로 해석, `.md` 내보내기 | UI 상태, Win32 FFI, `unsafe` |
-| `sticky-memo-platform` | `DesktopBridge`(트레이 `tray-icon`, 전역 단축키 `global-hotkey`, `PlatformEvent`), `AutoStart`/`OsAutoStart`(`HKCU\Run`), `SingleInstanceGuard`, `active_monitors`, `set_window_always_on_top`(`HWND_TOPMOST`) | SQL, GPUI 뷰 렌더 로직 (Win32 FFI만 제한적 `unsafe`) |
+| `sticky-memo-platform` | `DesktopBridge`(트레이 `tray-icon`, 전역 단축키 `global-hotkey`, `PlatformEvent`), `AutoStart`/`OsAutoStart`(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), `SingleInstanceGuard`, `active_monitors`, `set_window_always_on_top`(`HWND_TOPMOST`) | SQL, GPUI 뷰 렌더 로직 (Win32 FFI만 제한적 `unsafe`) |
 | `sticky-memo-app` | `AppStore`(`Entity<AppStore>`), 허브 창(`NoteHubView`), 스티키 창(`StickyNoteView`), 색상·스타일, 멀티 창 동기화, 디바운스 자동 저장, 120ms 플랫폼 이벤트 폴링 브리지 | 직접 SQL 작성, 직접 Win32 FFI, `unsafe` |
 
 ### 도메인과 화면 표현
@@ -188,5 +188,5 @@ PRAGMA user_version = 1;
 ## 6. 알려진 제약 및 후속 과제
 
 - **휴지통·내보내기 UI**: 소프트 삭제 복구·영구 삭제와 `.md` 내보내기는 저장소 계층에만 구현되어 있으며, 허브 창 진입점을 후속 추가합니다.
-- **Windows 실기 검증**: CI와 별도로 Windows에서 `HWND_TOPMOST`, `HKCU\Run`, `EnumDisplayMonitors`, Named Mutex 동작을 검증합니다. UI 검증은 [PR 템플릿의 Windows 실기 확인 항목](../.github/pull_request_template.md#windows-실기-확인)을 따릅니다.
+- **Windows 실기 검증**: CI와 별도로 Windows에서 `HWND_TOPMOST`, `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `EnumDisplayMonitors`, Named Mutex 동작을 검증합니다. UI 검증은 [PR 템플릿의 Windows 실기 확인 항목](../.github/pull_request_template.md#windows-실기-확인)을 따릅니다.
 - **Windows 배포**: Windows 빌드에 [앱 아이콘](../packaging/icons/app.ico)을 포함합니다. `v*` 태그를 푸시하면 [릴리스 워크플로](../.github/workflows/release.yml)가 검증 후 포터블 ZIP과 SHA-256 체크섬을 GitHub Release에 첨부하고 변경 이력을 본문에 자동 게시합니다. 후속 과제는 [설치형 인스톨러(`.msi` 또는 NSIS `.exe`)](../packaging/README.md#3-설치형-인스톨러-msi--nsis-exe-후속-단계-확장-지점)와 [공개 배포용 코드 서명](../packaging/README.md#windows-코드-서명-및-smartscreen-정책)입니다.

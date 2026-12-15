@@ -1,5 +1,7 @@
-//! 메모 모델과 마크다운 요약, 체크리스트 처리, 창 위치 복원 규칙을 정의합니다.
+//! [`Note`]의 상태 전이 조건과 마크다운 본문의 요약·체크리스트 처리 규칙을 정의합니다.
+//! [`clamp_bounds_to_monitors`]와 [`target_monitor_index`]로 창의 복원 위치와 대상 모니터를 결정합니다.
 
+#![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
 mod color;

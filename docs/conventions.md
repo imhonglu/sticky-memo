@@ -71,7 +71,7 @@ sticky-memo-app (GPUI 멀티 창 UI, 바이너리)
 - **공개 타입 기본 트레이트 (`C-DEBUG`, `C-COMMON-TRAITS`)**: 모든 공개 타입은 `Debug`를 구현합니다(외부 핸들 등으로 파생이 불가능하면 수동 `fmt::Debug` 구현). 값 모델은 `Clone`, `PartialEq`, `Eq`, `Default` 등을 선제 구현합니다.
 - **변환·게터 명명 (`C-CONV`, `C-GETTER`)**: 무비용 대여는 `as_*`, 할당 변환은 `to_*`, 소유권 이동은 `into_*`를 쓰며, 일반 속성 게터에는 `get_` 접두어를 붙이지 않습니다.
 - **`use` 정렬과 메서드 공백**: `use` 블록은 `std` → 외부 크레이트 → 워크스페이스 크레이트 → `crate::`/`super::` 순으로 그룹화하고, `impl` 블록 내 메서드 선언 사이에는 빈 줄 1줄을 유지합니다.
-- **`rustdoc`과 주석 문체**: 저장소의 주석과 문서 본문은 `~합니다.` 합쇼체로 통일합니다. `mise run doc`(`RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps`)으로 깨진 링크를 차단합니다.
+- **`rustdoc`과 주석 문체**: 저장소의 주석과 문서 본문은 `~합니다.` 합쇼체로 통일합니다. 라이브러리 크레이트(`domain`, `storage`, `platform`)는 `#![warn(missing_docs)]`를 선언하고, `mise run doc`·`mise run doctest`로 깨진 링크와 문서 예제를 검증합니다.
 - **테스트 임시 자원 정리**: 파일·디렉터리를 생성하는 테스트는 실패 시에도 잔여물이 남지 않도록 `Drop` 가드(RAII)로 자동 정리합니다.
   - 비-Windows 환경의 `crates/platform/src/instance.rs` 테스트는 가드를 해제해도 잠금 파일을 남깁니다. 파일을 지우면 기존 파일을 연 프로세스와 같은 경로에 새 파일을 만든 프로세스가 서로 다른 파일을 잠가 중복 실행을 막지 못할 수 있습니다.
 
@@ -89,7 +89,7 @@ TSDoc의 `/** ... */`에 해당하는 `rustdoc` 주석은 설명할 대상에 �
 - `# Panics`에는 패닉이 발생하는 조건을 명시합니다.
 - `# Safety`에는 `unsafe fn`을 호출하는 쪽에서 보장해야 할 조건을 명시합니다.
 
-`cargo nextest`는 doctest를 실행하지 않으므로 `# Examples`를 추가하거나 수정하면 `cargo test --locked --workspace --doc`으로 예제를 별도로 검증합니다.
+`cargo nextest`는 doctest를 실행하지 않으므로 `# Examples`를 추가하거나 수정하면 `mise run doctest`(`cargo test --locked --workspace --doc`)로 예제를 검증합니다(`mise run check`에 포함).
 세부 문법과 문서 린트 구성은 [`rustdoc` 참고](../.agents/skills/rust/references/rustdoc.md)에서 확인합니다.
 
 ### UI·문서 통일 용어
@@ -144,7 +144,7 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 
 ```sh
 mise run fix    # TOML·Rust 포맷 + Clippy 자동 수정
-mise run check  # taplo → rustfmt → typos → clippy --locked → rustdoc --locked → cargo-deny → cargo-nextest --locked
-mise run test   # 전체 테스트만 빠르게 실행
+mise run check  # taplo → rustfmt → typos → clippy --locked → cargo doc --locked → cargo test --locked --doc → cargo-deny → cargo-nextest --locked
+mise run test   # 단위·통합 테스트만 빠르게 실행(doctest 제외)
 mise run dev    # GPUI 데스크톱 앱 실행
 ```

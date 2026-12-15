@@ -9,7 +9,7 @@ mod status;
 use std::fmt;
 
 use gpui_kit::{
-    Context, Entity, FocusHandle, IntoElement, Render, SharedString, Subscription, Task, Window,
+    Entity, FocusHandle, SharedString, Subscription, Task, Window,
     base::{
         TextView,
         input::{Textarea, TextareaState},

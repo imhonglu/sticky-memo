@@ -1,3 +1,5 @@
+//! 앱의 저장 모드에 따라 데이터 디렉터리와 데이터베이스 경로를 결정합니다.
+
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -10,24 +12,48 @@ use crate::StorageError;
 /// 앱 데이터의 저장 위치를 결정하는 방식을 나타냅니다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum StorageMode {
+    /// `STICKY_MEMO_DATA_DIR`이 지정한 경로나 운영체제의 기본 앱 데이터 디렉터리를 사용합니다.
     #[default]
     Standard,
+    /// 실행 파일이 있는 디렉터리 아래의 `data` 디렉터리를 사용합니다.
     Portable,
 }
 
-/// 저장 모드와 데이터 디렉터리, 데이터베이스 파일 경로를 제공합니다.
+/// [`resolve_data_paths`]로 결정한 저장 모드와 데이터 경로를 제공합니다.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AppDataPaths {
+    /// 실행 파일 옆의 `data` 디렉터리를 사용할지 환경 변수나 운영체제 기본 경로를 따를지 나타냅니다.
     pub mode: StorageMode,
+    /// [`resolve_data_paths`]는 저장 모드에 따라 이 경로만 계산하고 디렉터리는 생성하지 않습니다.
     pub data_dir: PathBuf,
+    /// [`Self::data_dir`] 아래의 `sticky-memo.sqlite` 경로를 나타냅니다.
+    /// [`SqliteNoteRepository::open`](crate::SqliteNoteRepository::open)에 이 경로를 전달하면
+    /// 누락된 상위 디렉터리를 만들고 데이터베이스 파일이 없으면 새로 생성합니다.
     pub db_path: PathBuf,
 }
 
-/// 포터블 설정, 환경 변수, 운영체제 기본 경로 순으로 저장 위치를 결정합니다.
+/// 파일이나 디렉터리를 생성하지 않고 저장 위치를 결정합니다.
+///
+/// `portable_flag`가 `true`이거나 실행 파일 옆에 `.portable` 파일이 있으면 [`StorageMode::Portable`]을 선택합니다.
+/// 그 외에는 [`StorageMode::Standard`]를 선택하고, `STICKY_MEMO_DATA_DIR`이 없거나 비어 있으면
+/// 운영체제의 기본 앱 데이터 디렉터리를 사용합니다.
+///
+/// # Examples
+///
+/// ```rust
+/// use sticky_memo_storage::{StorageError, StorageMode, resolve_data_paths};
+///
+/// let paths = resolve_data_paths(true)?;
+/// assert_eq!(paths.mode, StorageMode::Portable);
+/// assert!(paths.db_path.ends_with("sticky-memo.sqlite"));
+/// # Ok::<(), StorageError>(())
+/// ```
 ///
 /// # Errors
 ///
-/// 실행 파일이나 마커 조회에 실패하거나 데이터 디렉터리를 결정할 수 없으면 [`StorageError`]를 반환합니다.
+/// 실행 파일 경로나 `.portable` 파일 정보 조회에 실패하면 [`StorageError::Io`]를 반환합니다.
+/// 실행 파일의 상위 디렉터리나 사용할 데이터 디렉터리를 결정할 수 없으면
+/// [`StorageError::DataDirUnavailable`]을 반환합니다.
 pub fn resolve_data_paths(portable_flag: bool) -> Result<AppDataPaths, StorageError> {
     let env_dir = env::var_os("STICKY_MEMO_DATA_DIR").map(PathBuf::from);
     let project = ProjectDirs::from("com", "sticky-memo", "sticky-memo");
@@ -98,7 +124,7 @@ mod tests {
         let portable = resolve(true, custom);
         assert_eq!(portable.mode, StorageMode::Portable);
         assert_eq!(portable.db_path, exe.join("data/sticky-memo.sqlite"));
-        std::fs::write(exe.join(".portable"), "").unwrap();
+        fs::write(exe.join(".portable"), "").unwrap();
         assert_eq!(resolve(false, custom), portable);
     }
 

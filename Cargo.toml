@@ -61,11 +61,15 @@ winresource = "0.1.34"
 
 [workspace.lints.rust]
 # unsafe 사용을 명시적으로 검토한 FFI 경계로 제한하고 공개 타입의 Debug 누락을 경고합니다.
+# 외부에서 접근할 수 없는 pub 항목, 중복 import, 불필요한 경로 한정자를 경고합니다.
 # 개별 규칙을 우선 적용하도록 린트 그룹의 우선순위를 낮게 설정합니다.
 # https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+redundant_imports = "warn"
+unused_qualifications = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
 
 [workspace.lints.clippy]
@@ -81,6 +85,18 @@ todo = "warn"
 # UI 스타일 빌더와 도메인 매핑에서 빈번히 발생하는 과도한 페단틱 경고만 선별 완화합니다.
 module_name_repetitions = "allow"
 must_use_candidate = "allow"
+
+[workspace.lints.rustdoc]
+# 깨진 intra-doc 링크를 차단하고 비공개 링크·원시 URL·중복 링크 경고를 함께 점검합니다.
+# 크레이트 문서 누락, 비공개 항목의 doctest, 이스케이프하지 않은 백틱을 경고합니다.
+# https://doc.rust-lang.org/rustdoc/lints.html
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+redundant_explicit_links = "warn"
+missing_crate_level_docs = "warn"
+private_doc_tests = "warn"
+unescaped_backticks = "warn"
 
 # Windows 배포 바이너리 크기를 줄이고 최적화 수준을 높입니다.
 # https://doc.rust-lang.org/cargo/reference/profiles.html#release

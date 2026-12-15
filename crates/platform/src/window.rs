@@ -12,6 +12,8 @@ pub use monitors::active_monitors;
 /// # Errors
 ///
 /// Windows 이외의 환경에서는 항상 성공합니다.
+#[doc(alias = "HWND_TOPMOST")]
+#[doc(alias = "topmost")]
 pub fn set_window_always_on_top(
     _handle: &impl HasWindowHandle,
     always_on_top: bool,
@@ -27,6 +29,8 @@ pub fn set_window_always_on_top(
 ///
 /// Win32 창 핸들을 얻지 못하거나 창 순서 변경 또는 상태 확인에 실패하면 오류를 반환합니다.
 /// 실제 상단 고정 상태가 요청과 다른 경우에도 오류를 반환합니다.
+#[doc(alias = "HWND_TOPMOST")]
+#[doc(alias = "topmost")]
 pub fn set_window_always_on_top(
     handle: &impl HasWindowHandle,
     always_on_top: bool,
