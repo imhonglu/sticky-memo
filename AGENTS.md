@@ -43,7 +43,7 @@ sticky-memo-app (crates/app)         GPUI(gpui-kit) 멀티 윈도우 UI, 상태 
 - `crates/platform`은 `tray`와 `hotkey`를 `DesktopBridge`로 조율하고 Windows에서 창 고정 후 `WS_EX_TOPMOST`를 검증합니다. Windows 전용 코드를 `#[cfg(target_os = "windows")]`로 격리하고, macOS 개발 환경에서도 컴파일·실행되도록 비-Windows 구현을 함께 유지합니다.
 - `crates/app`은 공유 상태(`app_state`), 스티키 창·편집 저장(`sticky_view`), 허브 창(`hub_view`), 화면 표현(`theme`)을 분리합니다. SQL 문자열이나 Win32 FFI를 직접 두지 않습니다.
 
-상세 설계는 [docs/architecture.md](docs/architecture.md), Rust 입문자 기준 작성 규칙은 [docs/conventions.md](docs/conventions.md), Windows 패키징 및 릴리스 정책은 [packaging/README.md](packaging/README.md)에 둡니다.
+상세 설계는 [docs/architecture.md](docs/architecture.md), 디자인 시스템은 [docs/design.md](docs/design.md), Rust 입문자 기준 작성 규칙은 [docs/conventions.md](docs/conventions.md), Windows 패키징 및 릴리스 정책은 [packaging/README.md](packaging/README.md)에 둡니다.
 
 ## 스킬 소유권
 

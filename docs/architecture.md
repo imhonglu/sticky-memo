@@ -43,6 +43,8 @@ flowchart TD
 
 `color.rs`는 색상 식별자와 직렬화만 담당합니다. `crates/app/src/theme.rs`가 여섯 색상의 RGB 팔레트, 다크 판정, 한국어 라벨, WCAG 대비 계산과 편집기·마크다운 스타일을 관리합니다.
 
+허브 창과 스티키 창의 색상 토큰, 컴포넌트 상태와 대비 기준은 [디자인 시스템](design.md)에 정의합니다.
+
 ### 플랫폼 통합
 
 - `desktop.rs`의 `DesktopBridge`는 `tray.rs`의 `TrayController`와 `hotkey.rs`의 `HotKeyController`(`HotkeyConfig`)를 각각 초기화합니다. 일부 등록에 실패해도 성공한 기능은 유지합니다. 전역 이벤트 수신기를 공유하므로 프로세스당 하나만 활성화합니다.

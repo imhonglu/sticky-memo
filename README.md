@@ -73,6 +73,7 @@ cargo run -p sticky-memo-app -- --portable
 ## 문서
 
 - [아키텍처 설계 및 결정 기록](docs/architecture.md)
+- [디자인 시스템](docs/design.md)
 - [Rust · GPUI 개발 컨벤션 가이드 (입문자용)](docs/conventions.md)
 - [Windows 패키징 및 배포 안내](packaging/README.md)
 - [에이전트 작업 지침](AGENTS.md)
