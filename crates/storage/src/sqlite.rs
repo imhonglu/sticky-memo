@@ -1,13 +1,17 @@
+//! `SQLite` 연결과 트랜잭션을 관리하고 메모 저장소를 구현합니다.
+
+mod row;
+mod search;
+
 use std::{fmt, fs, path::Path};
 
 use rusqlite::{Connection, Row, Transaction, TransactionBehavior, params};
-use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
+use time::OffsetDateTime;
 
 use sticky_memo_domain::{Note, NoteFilter, NoteId, NotePatch, StickyColor, WindowBounds};
 
-use crate::{
-    error::StorageError, migrations::run_migrations, repository::NoteRepository, sqlite_search,
-};
+use self::row::{format_timestamp, read_note};
+use crate::{error::StorageError, migrations::run_migrations, repository::NoteRepository};
 
 /// `SQLite`에 메모를 저장하고 본문 검색을 지원합니다.
 pub struct SqliteNoteRepository {
@@ -98,57 +102,9 @@ impl SqliteNoteRepository {
     }
 }
 
-fn timestamp(value: OffsetDateTime) -> Result<String, StorageError> {
-    // TEXT 정렬이 시간순과 일치하도록 UTC와 고정 소수점 9자리를 사용합니다.
-    let utc =
-        value
-            .checked_to_offset(UtcOffset::UTC)
-            .ok_or_else(|| StorageError::InvalidTimestamp {
-                value: value.to_string(),
-                reason: "UTC 변환 범위를 벗어났습니다".into(),
-            })?;
-    let mut text = utc
-        .format(&Rfc3339)
-        .map_err(|err| StorageError::InvalidTimestamp {
-            value: value.to_string(),
-            reason: err.to_string(),
-        })?;
-    text.truncate(19);
-    Ok(format!("{text}.{:09}Z", utc.nanosecond()))
-}
-
-fn parse_time(text: String) -> Result<OffsetDateTime, StorageError> {
-    OffsetDateTime::parse(&text, &Rfc3339).map_err(|err| StorageError::InvalidTimestamp {
-        value: text,
-        reason: err.to_string(),
-    })
-}
-
-fn read_note(row: &Row<'_>) -> Result<Note, StorageError> {
-    Ok(Note {
-        id: row.get::<_, String>("id")?.parse()?,
-        body: row.get("body")?,
-        color: row.get::<_, String>("color")?.parse()?,
-        always_on_top: row.get("always_on_top")?,
-        is_open: row.get("is_open")?,
-        bounds: WindowBounds {
-            x: row.get("pos_x")?,
-            y: row.get("pos_y")?,
-            width: row.get("width")?,
-            height: row.get("height")?,
-        },
-        created_at: parse_time(row.get("created_at")?)?,
-        updated_at: parse_time(row.get("updated_at")?)?,
-        deleted_at: row
-            .get::<_, Option<String>>("deleted_at")?
-            .map(parse_time)
-            .transpose()?,
-    })
-}
-
 impl NoteRepository for SqliteNoteRepository {
     fn list(&self, filter: &NoteFilter) -> Result<Vec<Note>, StorageError> {
-        sqlite_search::list(&self.conn, filter, read_note)
+        search::list(&self.conn, filter)
     }
 
     fn get(&self, id: NoteId) -> Result<Option<Note>, StorageError> {
@@ -174,9 +130,9 @@ impl NoteRepository for SqliteNoteRepository {
                 bounds.y,
                 bounds.width,
                 bounds.height,
-                timestamp(note.created_at)?,
-                timestamp(note.updated_at)?,
-                note.deleted_at.map(timestamp).transpose()?,
+                format_timestamp(note.created_at)?,
+                format_timestamp(note.updated_at)?,
+                note.deleted_at.map(format_timestamp).transpose()?,
             ],
         )?;
         Ok(Note {
@@ -211,7 +167,7 @@ impl NoteRepository for SqliteNoteRepository {
                 bounds.and_then(|b| b.y),
                 bounds.map(|b| b.width),
                 bounds.map(|b| b.height),
-                timestamp(now)?,
+                format_timestamp(now)?,
                 id.to_string(),
             ],
             read_note,
@@ -223,7 +179,7 @@ impl NoteRepository for SqliteNoteRepository {
             "UPDATE notes SET deleted_at = ?1, updated_at = ?1, is_open = 0
             WHERE id = ?2 AND deleted_at IS NULL RETURNING 1",
             id,
-            params![timestamp(now)?, id.to_string()],
+            params![format_timestamp(now)?, id.to_string()],
             |_| Ok(()),
         )
     }
@@ -234,7 +190,7 @@ impl NoteRepository for SqliteNoteRepository {
             deleted_at = NULL, updated_at = ?1, is_open = 1
             WHERE id = ?2 AND deleted_at IS NOT NULL RETURNING *",
             id,
-            params![timestamp(now)?, id.to_string()],
+            params![format_timestamp(now)?, id.to_string()],
             read_note,
         )
     }
@@ -600,7 +556,7 @@ mod tests {
                 .execute("UPDATE notes SET created_at = ?", [value])
                 .unwrap();
         };
-        let valid = timestamp(NOW).unwrap();
+        let valid = format_timestamp(NOW).unwrap();
         set_created("bad");
         let patch = NotePatch {
             body: Some("replacement".into()),

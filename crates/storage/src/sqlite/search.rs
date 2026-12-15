@@ -1,15 +1,14 @@
-use rusqlite::{Connection, Row};
+//! 필터와 FTS5로 검색 후보를 좁힌 뒤 메모 원문과 대조합니다.
+
+use rusqlite::Connection;
 
 use sticky_memo_domain::{Note, NoteFilter};
 
+use super::row::read_note;
 use crate::error::StorageError;
 
 /// 필터에 맞는 후보를 조회하고 본문에 검색어가 포함된 메모만 반환합니다.
-pub(crate) fn list(
-    conn: &Connection,
-    filter: &NoteFilter,
-    read_note: impl Fn(&Row<'_>) -> Result<Note, StorageError>,
-) -> Result<Vec<Note>, StorageError> {
+pub(super) fn list(conn: &Connection, filter: &NoteFilter) -> Result<Vec<Note>, StorageError> {
     let needle = filter.search.trim().to_lowercase();
     let mut sql = String::from("SELECT notes.* FROM notes WHERE 1");
     let mut values = Vec::new();

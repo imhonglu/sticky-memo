@@ -8,7 +8,6 @@ mod migrations;
 mod paths;
 mod repository;
 mod sqlite;
-mod sqlite_search;
 #[cfg(test)]
 mod test_temp_dir;
 
