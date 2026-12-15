@@ -31,7 +31,7 @@ use self::{
 use crate::{
     NewStickyNote, ToggleAlwaysOnTop, TogglePreview,
     app_state::AppStore,
-    theme::{sticky_editor_style, sticky_markdown_style, sticky_theme},
+    theme::{self, spacing, sticky_editor_style, sticky_markdown_style, sticky_theme, typography},
 };
 
 /// 개별 메모의 편집과 마크다운 미리보기를 담당합니다.
@@ -98,10 +98,10 @@ impl StickyNoteView {
         let editor = cx.new(|cx| {
             let mut editor = TextareaState::new(window, cx);
             editor.set_editor_paddings(Edges {
-                top: px(12.0),
-                right: px(16.0),
-                bottom: px(12.0),
-                left: px(16.0),
+                top: px(spacing::STICKY_BODY_Y),
+                right: px(spacing::STICKY_BODY_X),
+                bottom: px(spacing::STICKY_BODY_Y),
+                left: px(spacing::STICKY_BODY_X),
             });
             editor.on_context_menu(Rc::new(|_, capabilities, position, window, cx| {
                 let editable = !capabilities.is_disabled() && !capabilities.is_readonly();
@@ -140,6 +140,7 @@ impl StickyNoteView {
             }
         });
         let changes = cx.observe(&store, |_, _, cx| cx.notify());
+        let appearance = window.observe_window_appearance(theme::sync_system_appearance_if_changed);
         let moved = cx.observe_window_bounds(window, |this, window, cx| {
             if let Some(bounds) = current_bounds(window) {
                 this.save_state.set_bounds(bounds);
@@ -168,7 +169,7 @@ impl StickyNoteView {
             body_task: None,
             bounds_task: None,
             action_error: None,
-            _subscriptions: vec![edits, changes, moved],
+            _subscriptions: vec![edits, changes, appearance, moved],
         }
     }
 
@@ -368,13 +369,13 @@ impl Render for StickyNoteView {
             .flex_1()
             .min_h_0()
             .bg(theme.background)
-            .text_sm()
-            .line_height(px(20.0))
+            .text_size(px(typography::BODY_SIZE))
+            .line_height(px(typography::BODY_LINE_HEIGHT))
             .text_color(theme.text);
         let body = if let Some(preview) = &self.preview_body {
             body.id("preview-scroll")
-                .px_4()
-                .py_3()
+                .px(px(spacing::STICKY_BODY_X))
+                .py(px(spacing::STICKY_BODY_Y))
                 .overflow_y_scroll()
                 .child(
                     TextView::markdown("markdown", preview.clone())
@@ -383,8 +384,8 @@ impl Render for StickyNoteView {
                 )
                 .into_any_element()
         } else {
-            self.editor.update(cx, |editor, cx| {
-                editor.set_editor_style(sticky_editor_style(&theme, cx));
+            self.editor.update(cx, |editor, _| {
+                editor.set_editor_style(sticky_editor_style(&theme));
             });
             body.child(
                 div()

@@ -58,6 +58,7 @@ fn run(local_offset: UtcOffset) -> Result<()> {
         .with_assets(assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            gpui_kit::component::Theme::sync_system_appearance(None, cx);
             cx.bind_keys(shortcuts::key_bindings());
             let bridge = DesktopBridge::try_start(HotkeyConfig::default());
             // 마지막 창을 닫은 뒤에도 트레이에서 목록을 다시 열 수 있도록 앱을 유지합니다.
