@@ -9,6 +9,24 @@ use sticky_memo_storage::StorageError;
 
 use super::AppStore;
 
+/// 전체 메모 목록 조회 실패를 안내합니다.
+pub(crate) const CATALOG_LOAD_ERROR: &str = "메모 목록을 불러오지 못했습니다.";
+/// 메모 저장 실패를 안내합니다.
+pub(crate) const SAVE_ERROR: &str = "저장하지 못했습니다.";
+/// 메모 색상 저장 실패를 안내합니다.
+pub(crate) const COLOR_SAVE_ERROR: &str = "메모 색상을 저장하지 못했습니다.";
+
+/// 같은 메모에서 서로 독립적으로 재시도할 작업을 구분합니다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NoteErrorAction {
+    /// 본문이나 창 상태를 저장합니다.
+    Save,
+    /// 메모 색상을 변경합니다.
+    Color,
+    /// 메모를 휴지통으로 이동합니다.
+    Delete,
+}
+
 /// 같은 작업의 재시도에서 갱신하거나 해제할 오류를 식별합니다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StoreErrorKind {
@@ -20,8 +38,8 @@ pub(super) enum StoreErrorKind {
     AutoStart,
     /// 메모 창의 고정 상태를 적용하거나 저장하지 못했습니다.
     Pin(NoteId),
-    /// 메모를 저장하거나 삭제하지 못했습니다.
-    NoteAction(NoteId),
+    /// 메모 식별자와 실패한 작업을 함께 기록합니다.
+    NoteAction(NoteId, NoteErrorAction),
     /// 특정 작업에 속하지 않는 오류를 표시합니다.
     General,
 }
@@ -92,11 +110,7 @@ impl AppStore {
         match result {
             Ok(()) => self.resolve(StoreErrorKind::Search),
             Err(error) if self.is_load_failed() => {
-                self.set_error(
-                    StoreErrorKind::CatalogLoad,
-                    error,
-                    "메모 목록을 불러오지 못했습니다.",
-                );
+                self.set_error(StoreErrorKind::CatalogLoad, error, CATALOG_LOAD_ERROR);
             }
             Err(error) => {
                 self.set_error(StoreErrorKind::Search, error, "메모를 검색하지 못했습니다.");
@@ -146,14 +160,40 @@ mod tests {
         let mut store = test_store(SqliteNoteRepository::open_in_memory()?);
         let first = NoteId::new();
         let second = NoteId::new();
-        store.show_error(StoreErrorKind::NoteAction(first), "저장");
+        store.show_error(
+            StoreErrorKind::NoteAction(first, NoteErrorAction::Save),
+            SAVE_ERROR,
+        );
         store.show_error(StoreErrorKind::Pin(second), "다른 창");
         store.show_error(StoreErrorKind::Pin(first), "복원");
         store.show_error(StoreErrorKind::Pin(first), "재시도");
         store.resolve(StoreErrorKind::Pin(first));
         assert_eq!(store.last_error(), Some("다른 창"));
         store.resolve(StoreErrorKind::Pin(second));
-        assert_eq!(store.last_error(), Some("저장"));
+        assert_eq!(store.last_error(), Some(SAVE_ERROR));
+        Ok(())
+    }
+
+    #[test]
+    fn retry_resolves_only_the_matching_action_on_the_same_note() -> anyhow::Result<()> {
+        use NoteErrorAction::{Color, Delete, Save};
+
+        let mut store = test_store(SqliteNoteRepository::open_in_memory()?);
+        let id = NoteId::new();
+        let previous = store.last_error();
+        for action in [Color, Delete, Save] {
+            assert!(!store.finish_note_action(id, action, Err(StorageError::NoteNotFound(id))));
+        }
+        assert_eq!(store.last_error(), Some(SAVE_ERROR));
+        assert!(store.finish_note_action(id, Save, Ok(())));
+        assert_eq!(
+            store.errors.last().map(|error| error.kind),
+            Some(StoreErrorKind::NoteAction(id, Delete))
+        );
+        assert!(store.finish_note_action(id, Delete, Ok(())));
+        assert_eq!(store.last_error(), Some(COLOR_SAVE_ERROR));
+        assert!(store.finish_note_action(id, Color, Ok(())));
+        assert_eq!(store.last_error(), previous);
         Ok(())
     }
 }

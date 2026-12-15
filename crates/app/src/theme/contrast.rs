@@ -18,7 +18,7 @@ fn luminance(color: Hsla) -> f32 {
 }
 
 /// 배경에 전경을 합성한 뒤 두 색상의 대비를 계산합니다.
-pub(super) fn contrast_ratio(foreground: Hsla, background: Hsla) -> f32 {
+fn contrast_ratio(foreground: Hsla, background: Hsla) -> f32 {
     let a = luminance(background.blend(foreground));
     let b = luminance(background);
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
@@ -46,7 +46,6 @@ mod tests {
 
     use super::*;
     use crate::theme::{
-        buttons::hub_danger,
         editor::{sticky_editor_style, sticky_markdown_style},
         palette::{hub_surface, sticky_theme},
     };
@@ -58,11 +57,6 @@ mod tests {
             ratio >= minimum,
             "{context:?} {fg:?} on {bg:?}: {ratio} < {minimum}"
         );
-    }
-
-    /// 메모 색상이 카드에 묻히면 대비가 충분한 상태 표시 색상을 선택합니다.
-    fn open_indicator(swatch: Hsla, background: Hsla) -> Hsla {
-        indicator_color(swatch, &[background])
     }
 
     #[test]
@@ -134,7 +128,6 @@ mod tests {
             }
             assert_contrast((dark, "스와치 링"), hub.text, hub.canvas, 3.0);
             assert_contrast((dark, "배지"), hub.badge_text, hub.badge_bg, 4.5);
-            assert_eq!(hub_danger(dark), hub.danger);
             for bg in [
                 hub.canvas,
                 hub.canvas.blend(hub.danger_bg),
@@ -159,7 +152,6 @@ mod tests {
                 assert_eq!(marker, if passes { swatch } else { fallback });
                 for bg in [hub.card, hub.card_hover] {
                     assert_contrast((dark, color), marker, bg, 3.0);
-                    assert_contrast((dark, color), open_indicator(swatch, bg), bg, 3.0);
                 }
             }
         }

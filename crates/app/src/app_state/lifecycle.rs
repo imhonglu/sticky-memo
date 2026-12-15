@@ -8,7 +8,12 @@ use time::OffsetDateTime;
 use sticky_memo_domain::{Note, NoteId, NotePatch, StickyColor, WindowBounds};
 use sticky_memo_platform::PlatformEvent;
 
-use super::{AppStore, errors::StoreErrorKind, placement, windows::WindowTarget};
+use super::{
+    AppStore,
+    errors::{NoteErrorAction, StoreErrorKind},
+    placement,
+    windows::WindowTarget,
+};
 use crate::{hub_view::NoteHubView, sticky_view::StickyNoteView};
 
 /// 열림 상태 복원과 전체 메모 열기를 구분합니다.
@@ -176,7 +181,7 @@ impl AppStore {
             return;
         }
         let result = self.catalog.soft_delete(id);
-        if !self.finish_note_action(id, result, "메모를 삭제하지 못했습니다.") {
+        if !self.finish_note_action(id, NoteErrorAction::Delete, result) {
             cx.notify();
             return;
         }

@@ -1,6 +1,6 @@
 //! 앱 내부 단축키의 GPUI 액션과 화면 표시를 함께 관리합니다.
 
-use gpui_kit::{KeyBinding, OperatingSystem};
+use gpui_kit::{KeyBinding, OperatingSystem, component::kbd::Kbd};
 
 gpui_kit::actions!(
     sticky_memo,
@@ -22,12 +22,6 @@ pub(crate) enum LocalShortcut {
     FocusSearch,
 }
 
-struct ShortcutKey {
-    letter: char,
-    mac: &'static str,
-    windows: &'static str,
-}
-
 impl LocalShortcut {
     const ALL: [Self; 4] = [
         Self::NewNote,
@@ -36,44 +30,29 @@ impl LocalShortcut {
         Self::FocusSearch,
     ];
 
-    fn key(self) -> ShortcutKey {
-        // KeyBinding::new는 명시적인 보조 키가 포함된 정적 문자열만 받으므로 빌드 시 조합합니다.
-        macro_rules! key {
-            ($letter:literal) => {
-                ShortcutKey {
-                    letter: $letter.to_ascii_uppercase(),
-                    mac: concat!("cmd-", $letter),
-                    windows: concat!("ctrl-", $letter),
-                }
-            };
-        }
-
-        match self {
-            Self::NewNote => key!('n'),
-            Self::TogglePreview => key!('e'),
-            Self::ToggleAlwaysOnTop => key!('p'),
-            Self::FocusSearch => key!('f'),
-        }
-    }
-
     fn binding(self, os: OperatingSystem) -> KeyBinding {
-        let key = self.key();
-        let stroke = if os == OperatingSystem::Mac {
-            key.mac
-        } else {
-            key.windows
+        // secondary-를 해석하는 KeyBinding::load에는 App이 필요하므로 정적 바인딩에는 보조 키를 명시합니다.
+        // https://docs.rs/gpui-pre/0.3.16/gpui/struct.KeyBinding.html#method.new
+        let stroke = |mac, other| {
+            if os == OperatingSystem::Mac {
+                mac
+            } else {
+                other
+            }
         };
         match self {
-            Self::NewNote => KeyBinding::new(stroke, NewStickyNote, None),
-            Self::TogglePreview => KeyBinding::new(stroke, TogglePreview, None),
-            Self::ToggleAlwaysOnTop => KeyBinding::new(stroke, ToggleAlwaysOnTop, None),
-            Self::FocusSearch => KeyBinding::new(stroke, FocusSearch, None),
+            Self::NewNote => KeyBinding::new(stroke("cmd-n", "ctrl-n"), NewStickyNote, None),
+            Self::TogglePreview => KeyBinding::new(stroke("cmd-e", "ctrl-e"), TogglePreview, None),
+            Self::ToggleAlwaysOnTop => {
+                KeyBinding::new(stroke("cmd-p", "ctrl-p"), ToggleAlwaysOnTop, None)
+            }
+            Self::FocusSearch => KeyBinding::new(stroke("cmd-f", "ctrl-f"), FocusSearch, None),
         }
     }
 
     /// 단축키에 등록한 문자를 현재 운영체제의 보조 키와 함께 표시합니다.
     pub(crate) fn label(self) -> String {
-        label_for_key(self.key().letter)
+        label_for_key(&self.binding(SHORTCUT_OS))
     }
 }
 
@@ -82,13 +61,12 @@ pub(crate) fn key_bindings() -> [KeyBinding; 4] {
     LocalShortcut::ALL.map(|shortcut| shortcut.binding(SHORTCUT_OS))
 }
 
-/// 지정한 키 문자를 현재 운영체제의 단축키 표기법으로 표시합니다.
-pub(crate) fn label_for_key(key: char) -> String {
-    if SHORTCUT_OS == OperatingSystem::Mac {
-        format!("⌘{key}")
-    } else {
-        format!("Ctrl+{key}")
-    }
+/// 등록된 키 조합을 현재 운영체제의 단축키 표기법으로 표시합니다.
+fn label_for_key(binding: &KeyBinding) -> String {
+    binding
+        .keystrokes()
+        .first()
+        .map_or_default(|stroke| Kbd::format(stroke.inner()))
 }
 
 #[cfg(test)]
@@ -99,8 +77,8 @@ mod tests {
 
     #[test]
     fn shortcuts_use_command_on_mac_and_control_on_windows() {
-        for shortcut in LocalShortcut::ALL {
-            let key = format!("secondary-{}", shortcut.key().letter.to_ascii_lowercase());
+        for (shortcut, letter) in LocalShortcut::ALL.into_iter().zip(['n', 'e', 'p', 'f']) {
+            let key = format!("secondary-{letter}");
             let mac = Keystroke::parse_with_os(&key, OperatingSystem::Mac).unwrap();
             let windows = Keystroke::parse_with_os(&key, OperatingSystem::Windows).unwrap();
             assert!(mac.modifiers.platform && !mac.modifiers.control);

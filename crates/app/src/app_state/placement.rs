@@ -13,6 +13,13 @@ pub(super) fn next_position(count: usize) -> f32 {
     100.0 + 24.0 * f32::from(u8::try_from(count % 10).unwrap_or_default())
 }
 
+/// 위치 보정에 사용할 주 모니터를 맨 앞에 두고 나머지 모니터의 순서를 유지합니다.
+fn prioritize_primary(displays: &mut [(DisplayId, MonitorRect)], primary: Option<DisplayId>) {
+    if let Some(primary) = primary {
+        displays.sort_by_key(|(id, _)| *id != primary);
+    }
+}
+
 /// 논리 좌표로 복원 위치를 보정하고 창 중심이 놓일 디스플레이를 선택합니다.
 fn placement_for_open(
     bounds: WindowBounds,
@@ -29,7 +36,7 @@ fn placement_for_open(
 
 /// 현재 디스플레이에 맞게 메모 창 옵션과 저장할 위치를 구성합니다.
 pub(super) fn sticky_options(bounds: WindowBounds, cx: &App) -> (WindowOptions, WindowBounds) {
-    let displays = cx
+    let mut displays = cx
         .displays()
         .into_iter()
         .map(|display| {
@@ -45,6 +52,10 @@ pub(super) fn sticky_options(bounds: WindowBounds, cx: &App) -> (WindowOptions, 
             )
         })
         .collect::<Vec<_>>();
+    prioritize_primary(
+        &mut displays,
+        cx.primary_display().map(|display| display.id()),
+    );
     let (bounds, display_id) = placement_for_open(bounds, &displays);
     let options = WindowOptions {
         display_id,
@@ -78,6 +89,19 @@ pub(super) fn hub_options(cx: &App) -> WindowOptions {
 mod tests {
     use super::*;
 
+    const PRIMARY: MonitorRect = MonitorRect {
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+    };
+    const LEFT: MonitorRect = MonitorRect {
+        x: -1280.0,
+        y: 0.0,
+        width: 1280.0,
+        height: 720.0,
+    };
+
     #[test]
     fn new_note_positions_repeat_after_ten_windows() {
         assert_eq!(next_position(0), 100.0);
@@ -86,20 +110,19 @@ mod tests {
     }
 
     #[test]
+    fn missing_position_uses_primary_even_when_listed_last() {
+        let primary_id = DisplayId::new(2);
+        let mut displays = [(DisplayId::new(1), LEFT), (primary_id, PRIMARY)];
+
+        prioritize_primary(&mut displays, Some(primary_id));
+        let (bounds, display) = placement_for_open(WindowBounds::default(), &displays);
+        assert_eq!(display, Some(primary_id));
+        assert_eq!(bounds.x, Some((PRIMARY.width - bounds.width) / 2.0));
+    }
+
+    #[test]
     fn restored_center_selects_the_logical_display_after_clamping() {
-        let primary = MonitorRect {
-            x: 0.0,
-            y: 0.0,
-            width: 1920.0,
-            height: 1080.0,
-        };
-        let left = MonitorRect {
-            x: -1280.0,
-            y: 0.0,
-            width: 1280.0,
-            height: 720.0,
-        };
-        let displays = [(DisplayId::new(1), primary), (DisplayId::new(2), left)];
+        let displays = [(DisplayId::new(1), PRIMARY), (DisplayId::new(2), LEFT)];
         let mut bounds = WindowBounds {
             x: Some(-400.0),
             y: Some(30.0),

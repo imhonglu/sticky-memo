@@ -23,6 +23,7 @@ use self::{
     windows::WindowRegistry,
 };
 use crate::relative_time;
+pub(crate) use errors::{CATALOG_LOAD_ERROR, COLOR_SAVE_ERROR, SAVE_ERROR};
 
 /// 메모와 창의 상태를 조율하고 작업별 오류를 관리합니다.
 pub(crate) struct AppStore {
@@ -81,10 +82,7 @@ impl AppStore {
             }
         }
         if store.is_load_failed() {
-            store.show_error(
-                StoreErrorKind::CatalogLoad,
-                "메모 목록을 불러오지 못했습니다.",
-            );
+            store.show_error(StoreErrorKind::CatalogLoad, CATALOG_LOAD_ERROR);
         }
         store
     }
@@ -138,7 +136,7 @@ impl AppStore {
 
     /// 검색어를 변경하고 허브 목록을 갱신합니다.
     pub(crate) fn set_search(&mut self, query: String, cx: &mut Context<'_, Self>) {
-        let result = self.catalog.set_search(query);
+        let result = self.catalog.set_filter(|filter| filter.search = query);
         self.finish_search(result);
         cx.notify();
     }
@@ -149,7 +147,7 @@ impl AppStore {
         color: Option<StickyColor>,
         cx: &mut Context<'_, Self>,
     ) {
-        let result = self.catalog.set_color_filter(color);
+        let result = self.catalog.set_filter(|filter| filter.color = color);
         self.finish_search(result);
         cx.notify();
     }

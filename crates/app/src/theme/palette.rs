@@ -4,6 +4,16 @@ use gpui_kit::{Hsla, hsla, rgb};
 
 use sticky_memo_domain::StickyColor;
 
+/// 위험 동작의 기본색과 배경색, 경계선 색상을 구성합니다.
+fn danger_colors(is_dark: bool) -> (Hsla, Hsla, Hsla) {
+    let (red, fill, border) = if is_dark {
+        (palette_color(0xF8_71_71), 0.14, 0.30)
+    } else {
+        (palette_color(0xB9_1C_1C), 0.08, 0.24)
+    };
+    (red, red.opacity(fill), red.opacity(border))
+}
+
 /// 허브 창의 캔버스, 카드, 배지와 오류 상태에 사용할 색상을 정의합니다.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HubSurface {
@@ -24,8 +34,8 @@ pub(crate) struct HubSurface {
 
 /// 허브 창의 시스템 외관에 맞춰 표면별 색상을 구성합니다.
 pub(crate) fn hub_surface(is_dark: bool) -> HubSurface {
+    let (danger, danger_bg, danger_border) = danger_colors(is_dark);
     if is_dark {
-        let red = palette_color(0xF8_71_71);
         HubSurface {
             canvas: palette_color(0x1C_1C_1E),
             card: palette_color(0x26_26_29),
@@ -38,11 +48,10 @@ pub(crate) fn hub_surface(is_dark: bool) -> HubSurface {
             secondary_text: palette_color(0xC8_C8_D0),
             muted_text: palette_color(0x98_98_A2),
             danger: palette_color(0xFC_A5_A5),
-            danger_bg: red.opacity(0.14),
-            danger_border: red.opacity(0.30),
+            danger_bg,
+            danger_border,
         }
     } else {
-        let danger = palette_color(0xB9_1C_1C);
         HubSurface {
             canvas: palette_color(0xF5_F5_F4),
             card: palette_color(0xFF_FF_FF),
@@ -55,8 +64,8 @@ pub(crate) fn hub_surface(is_dark: bool) -> HubSurface {
             secondary_text: palette_color(0x4B_4B_53),
             muted_text: palette_color(0x66_66_70),
             danger,
-            danger_bg: danger.opacity(0.08),
-            danger_border: danger.opacity(0.24),
+            danger_bg,
+            danger_border,
         }
     }
 }
@@ -66,7 +75,7 @@ pub(crate) fn hub_surface(is_dark: bool) -> HubSurface {
 pub(crate) struct StickyThemeColors {
     pub(crate) background: Hsla,
     pub(crate) header: Hsla,
-    pub(crate) surface_subtle: Hsla,
+    pub(super) surface_subtle: Hsla,
     pub(crate) border: Hsla,
     pub(crate) text: Hsla,
     pub(crate) muted_text: Hsla,
@@ -74,7 +83,7 @@ pub(crate) struct StickyThemeColors {
     pub(super) link_hover: Hsla,
     pub(super) selection: Hsla,
     pub(crate) danger: Hsla,
-    pub(crate) danger_bg: Hsla,
+    pub(super) danger_bg: Hsla,
     pub(crate) danger_border: Hsla,
     pub(super) quote_border: Hsla,
     pub(crate) swatch: Hsla,
@@ -205,15 +214,15 @@ pub(crate) fn sticky_theme(color: StickyColor) -> StickyThemeColors {
         (text, 0.06, 0.12, 0.18)
     };
     let link = palette_color(if is_dark { 0x76_B5_FF } else { 0x1D_4E_D8 });
-    let danger = palette_color(if is_dark { 0xF8_71_71 } else { 0xB9_1C_1C });
+    let (danger, danger_bg, danger_border) = danger_colors(is_dark);
     StickyThemeColors {
         is_dark,
         link,
         link_hover: palette_color(if is_dark { 0x93_C5_FD } else { 0x1E_40_AF }),
         selection: link.opacity(if is_dark { 0.30 } else { 0.20 }),
         danger,
-        danger_bg: danger.opacity(if is_dark { 0.14 } else { 0.08 }),
-        danger_border: danger.opacity(if is_dark { 0.30 } else { 0.24 }),
+        danger_bg,
+        danger_border,
         quote_border: muted_text.opacity(if is_dark { 0.65 } else { 0.55 }),
         hover: overlay.opacity(hover),
         active: overlay.opacity(active),

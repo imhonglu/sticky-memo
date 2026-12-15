@@ -94,18 +94,12 @@ impl<R: NoteRepository> NoteCatalog<R> {
         &self.filter
     }
 
-    /// 검색어를 변경하고 결과를 갱신합니다.
-    pub(super) fn set_search(&mut self, query: String) -> Result<(), StorageError> {
-        self.filter.search = query;
-        self.refresh()
-    }
-
-    /// 색상 조건을 변경하고 결과를 갱신합니다.
-    pub(super) fn set_color_filter(
+    /// 검색 조건을 함께 변경한 뒤 결과를 한 번만 갱신합니다.
+    pub(super) fn set_filter(
         &mut self,
-        color: Option<StickyColor>,
+        change: impl FnOnce(&mut NoteFilter),
     ) -> Result<(), StorageError> {
-        self.filter.color = color;
+        change(&mut self.filter);
         self.refresh()
     }
 
@@ -133,16 +127,25 @@ impl<R: NoteRepository> NoteCatalog<R> {
     pub(super) fn create(&mut self, note: &Note) -> Result<NoteId, StorageError> {
         let created = self.repo.create(note)?;
         let id = created.id;
-        self.notes.insert(0, created);
+        self.insert_sorted(created);
         Ok(id)
     }
 
-    /// 저장에 성공한 메모만 전체 목록 맨 앞으로 옮깁니다.
+    /// 저장에 성공한 메모만 전체 목록에서 다시 정렬합니다.
     pub(super) fn update(&mut self, id: NoteId, patch: &NotePatch) -> Result<(), StorageError> {
         let saved = self.repo.update(id, patch, OffsetDateTime::now_utc())?;
         self.notes.retain(|note| note.id != id);
-        self.notes.insert(0, saved);
+        self.insert_sorted(saved);
         Ok(())
+    }
+
+    /// 저장소 조회 순서와 동일하게 수정 시각과 식별자의 내림차순으로 삽입합니다.
+    fn insert_sorted(&mut self, note: Note) {
+        let key = (note.updated_at, note.id.as_uuid());
+        let index = self
+            .notes
+            .partition_point(|other| (other.updated_at, other.id.as_uuid()) > key);
+        self.notes.insert(index, note);
     }
 
     /// 편집기 변경 사항을 한 번에 저장하고 실제 쓰기 여부를 반환합니다.
@@ -201,6 +204,7 @@ mod tests {
         fail_load: Cell<bool>,
         fail_search: Cell<bool>,
         fail_update: Cell<bool>,
+        update_time: Option<OffsetDateTime>,
         queries: RefCell<Vec<NoteFilter>>,
     }
 
@@ -211,6 +215,7 @@ mod tests {
                 fail_load: Cell::default(),
                 fail_search: Cell::default(),
                 fail_update: Cell::default(),
+                update_time: None,
                 queries: RefCell::default(),
             })
         }
@@ -247,7 +252,8 @@ mod tests {
             if self.fail_update.get() {
                 return Err(StorageError::DataDirUnavailable);
             }
-            self.inner.update(id, patch, now)
+            self.inner
+                .update(id, patch, self.update_time.unwrap_or(now))
         }
 
         fn soft_delete(&self, id: NoteId, now: OffsetDateTime) -> Result<(), StorageError> {
@@ -261,6 +267,63 @@ mod tests {
         fn purge(&self, id: NoteId) -> Result<(), StorageError> {
             self.inner.purge(id)
         }
+    }
+
+    #[test]
+    fn equal_timestamps_use_descending_ids_after_create_and_update() -> anyhow::Result<()> {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let mut repo = FaultyRepository::new()?;
+        repo.update_time = Some(now);
+        let mut catalog = NoteCatalog::new(repo);
+        let higher = "01234567-0000-7000-8000-000000000002".parse()?;
+        let lower = "01234567-0000-7000-8000-000000000001".parse()?;
+        catalog.create(&Note::with_id(higher, "큰 ID", StickyColor::Mint, now))?;
+        catalog.create(&Note::with_id(lower, "작은 ID", StickyColor::Mint, now))?;
+        assert_eq!(catalog.all(), catalog.repo.list(&NoteFilter::default())?);
+
+        catalog.update(lower, &NotePatch::default())?;
+        assert_eq!(catalog.all(), catalog.repo.list(&NoteFilter::default())?);
+        Ok(())
+    }
+
+    #[test]
+    fn clock_rollback_preserves_repository_order_after_create_and_update() -> anyhow::Result<()> {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let mut repo = FaultyRepository::new()?;
+        repo.update_time = Some(now);
+        let mut catalog = NoteCatalog::new(repo);
+        let first = catalog.create(&Note::new(
+            "먼저 생성",
+            StickyColor::Mint,
+            now + time::Duration::seconds(2),
+        ))?;
+        catalog.create(&Note::new(
+            "나중에 생성",
+            StickyColor::Mint,
+            now + time::Duration::seconds(1),
+        ))?;
+        assert_eq!(catalog.all(), catalog.repo.list(&NoteFilter::default())?);
+
+        catalog.update(first, &NotePatch::default())?;
+        assert_eq!(catalog.all(), catalog.repo.list(&NoteFilter::default())?);
+        Ok(())
+    }
+
+    #[test]
+    fn clearing_both_filters_skips_intermediate_search() -> anyhow::Result<()> {
+        let mut catalog = NoteCatalog::new(FaultyRepository::new()?);
+        assert!(catalog.seed_welcome()?);
+        catalog.set_filter(|filter| {
+            filter.search = "회의록".into();
+            filter.color = Some(StickyColor::Mint);
+        })?;
+        assert_eq!(catalog.notes(), []);
+        catalog.repo.queries.borrow_mut().clear();
+        catalog.set_filter(|filter| *filter = NoteFilter::default())?;
+        assert_eq!(catalog.filter(), &NoteFilter::default());
+        assert_eq!(catalog.notes(), catalog.all());
+        assert_eq!(*catalog.repo.queries.borrow(), []);
+        Ok(())
     }
 
     #[test]
@@ -282,7 +345,11 @@ mod tests {
         let other = catalog
             .repo
             .create(&Note::new("할 일", StickyColor::Mint, now))?;
-        assert!(catalog.set_search("회의".into()).is_err());
+        assert!(
+            catalog
+                .set_filter(|filter| filter.search = "회의".into())
+                .is_err()
+        );
         assert!(catalog.is_load_failed());
         assert_eq!(catalog.notes(), []);
         assert_eq!(
@@ -291,7 +358,7 @@ mod tests {
         );
 
         catalog.repo.fail_load.set(false);
-        catalog.set_color_filter(Some(StickyColor::Mint))?;
+        catalog.set_filter(|filter| filter.color = Some(StickyColor::Mint))?;
         assert!(!catalog.is_load_failed());
         assert_eq!(catalog.all().len(), 2);
         assert_eq!(catalog.notes(), std::slice::from_ref(&hit));
@@ -335,7 +402,7 @@ mod tests {
         assert!(catalog.is_load_failed());
         assert!(!catalog.seed_welcome()?);
         catalog.repo.fail_load.set(false);
-        catalog.set_search("회의록".into())?;
+        catalog.set_filter(|filter| filter.search = "회의록".into())?;
         assert!(!catalog.is_load_failed());
         assert_eq!(catalog.all().len(), 1);
         assert_eq!(catalog.notes(), std::slice::from_ref(&note));
@@ -363,7 +430,11 @@ mod tests {
         ))?;
         repo.fail_load.set(true);
         let mut catalog = NoteCatalog::new(repo);
-        assert!(catalog.set_search("회의".into()).is_err());
+        assert!(
+            catalog
+                .set_filter(|filter| filter.search = "회의".into())
+                .is_err()
+        );
         catalog.repo.fail_load.set(false);
         catalog.repo.fail_search.set(true);
         assert!(catalog.reload().is_err());
@@ -419,9 +490,9 @@ mod tests {
         let mut closed = Note::new("회의록 정리", StickyColor::Mint, OffsetDateTime::now_utc());
         closed.is_open = false;
         catalog.create(&closed)?;
-        catalog.set_color_filter(Some(StickyColor::Mint))?;
+        catalog.set_filter(|filter| filter.color = Some(StickyColor::Mint))?;
         for query in ["회의", "회의록"] {
-            catalog.set_search(query.into())?;
+            catalog.set_filter(|filter| filter.search = query.into())?;
             assert_eq!(catalog.notes(), std::slice::from_ref(&closed));
             assert_eq!(catalog.all().len(), 2);
             assert_eq!(catalog.note(open.id), Some(&open));

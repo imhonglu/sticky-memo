@@ -1,6 +1,7 @@
 //! 열린 창의 핸들과 생성 예약을 추적해 중복 창을 방지합니다.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::DerefMut;
 
 use gpui_kit::{AnyWindowHandle, App, Entity, WeakEntity, WindowId};
 
@@ -32,22 +33,22 @@ pub(super) struct WindowRegistry {
 
 impl WindowRegistry {
     /// 이미 열린 창을 활성화하고 새 창이 필요할 때만 생성을 예약합니다.
-    pub(super) fn begin_open(&mut self, target: WindowTarget, cx: &mut App) -> bool {
+    pub(super) fn begin_open(
+        &mut self,
+        target: WindowTarget,
+        cx: &mut impl DerefMut<Target = App>,
+    ) -> bool {
         let handle = match target {
             WindowTarget::Hub => self.hub_window,
             WindowTarget::Sticky(id) => self.open_sticky_windows.get(&id).map(|entry| entry.handle),
         };
         if let Some(handle) = handle
             && handle
-                .update(cx, |_, window, _| window.activate_window())
+                .update::<App, _>(cx, |_, window, _| window.activate_window())
                 .is_ok()
         {
             return false;
         }
-        self.reserve(target)
-    }
-
-    fn reserve(&mut self, target: WindowTarget) -> bool {
         self.opening.insert(target)
     }
 
@@ -158,21 +159,38 @@ impl WindowRegistry {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::LazyCell;
+
+    use gpui_kit::WindowHandle;
+
     use super::*;
+    use crate::hub_view::NoteHubView;
 
     #[test]
-    fn reservations_reject_duplicate_windows_until_cancelled() {
+    fn reservations_reject_duplicates_until_registration_or_cancellation() {
+        let mut cx = LazyCell::new(|| -> App {
+            panic!("열린 창이 없으면 앱에 접근하지 않습니다.")
+        });
         let mut windows = WindowRegistry::default();
         let sticky = WindowTarget::Sticky(NoteId::new());
-        assert!(windows.reserve(WindowTarget::Hub));
-        assert!(!windows.reserve(WindowTarget::Hub));
-        assert_eq!(windows.sticky_count_including_opening(), 0);
-        assert!(windows.reserve(sticky));
-        assert!(!windows.reserve(sticky));
-        assert!(windows.reserve(WindowTarget::Sticky(NoteId::new())));
+        for target in [
+            WindowTarget::Hub,
+            sticky,
+            WindowTarget::Sticky(NoteId::new()),
+        ] {
+            assert!(windows.begin_open(target, &mut cx));
+            assert!(!windows.begin_open(target, &mut cx));
+        }
         assert_eq!(windows.sticky_count_including_opening(), 2);
+
+        let hub = WindowHandle::<NoteHubView>::new(WindowId::from(1)).into();
+        windows.register_hub(hub);
+        assert_eq!(windows.take_hub(), Some(hub));
+        assert!(windows.begin_open(WindowTarget::Hub, &mut cx));
+
         windows.cancel_open(sticky);
-        assert!(windows.reserve(sticky));
-        assert!(!windows.reserve(WindowTarget::Hub));
+        assert_eq!(windows.sticky_count_including_opening(), 1);
+        assert!(windows.begin_open(sticky, &mut cx));
+        assert!(!windows.begin_open(WindowTarget::Hub, &mut cx));
     }
 }

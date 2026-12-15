@@ -6,7 +6,11 @@ use sticky_memo_domain::{NoteId, NotePatch, StickyColor};
 use sticky_memo_platform::{AutoStart, set_window_always_on_top};
 use sticky_memo_storage::StorageError;
 
-use super::{AppStore, errors::StoreErrorKind, pin::apply_pin};
+use super::{
+    AppStore, COLOR_SAVE_ERROR, SAVE_ERROR,
+    errors::{NoteErrorAction, StoreErrorKind},
+    pin::apply_pin,
+};
 use crate::sticky_view::PendingEdit;
 
 impl AppStore {
@@ -23,14 +27,14 @@ impl AppStore {
         self.finish_search(result);
     }
 
-    /// 메모 작업에 성공하면 목록을 갱신하고 실패하면 해당 메모의 오류를 기록합니다.
+    /// 성공한 작업의 오류만 해제하고 실패하면 메모와 작업별로 오류를 기록합니다.
     pub(super) fn finish_note_action(
         &mut self,
         id: NoteId,
+        action: NoteErrorAction,
         result: Result<(), StorageError>,
-        message: &'static str,
     ) -> bool {
-        let kind = StoreErrorKind::NoteAction(id);
+        let kind = StoreErrorKind::NoteAction(id, action);
         match result {
             Ok(()) => {
                 self.resolve(kind);
@@ -38,6 +42,11 @@ impl AppStore {
                 true
             }
             Err(error) => {
+                let message = match action {
+                    NoteErrorAction::Save => SAVE_ERROR,
+                    NoteErrorAction::Color => COLOR_SAVE_ERROR,
+                    NoteErrorAction::Delete => "메모를 삭제하지 못했습니다.",
+                };
                 self.set_error(kind, error, message);
                 false
             }
@@ -52,7 +61,7 @@ impl AppStore {
         cx: &mut Context<'_, Self>,
     ) -> bool {
         let result = self.catalog.update(id, patch);
-        let saved = self.finish_note_action(id, result, "저장하지 못했습니다.");
+        let saved = self.finish_note_action(id, NoteErrorAction::Save, result);
         cx.notify();
         saved
     }
@@ -81,7 +90,7 @@ impl AppStore {
         if matches!(result, Ok(false)) {
             return true;
         }
-        self.finish_note_action(id, result.map(|_| ()), "저장하지 못했습니다.")
+        self.finish_note_action(id, NoteErrorAction::Save, result.map(|_| ()))
     }
 
     /// 열린 편집기의 대기 중인 변경을 저장합니다.
@@ -129,7 +138,7 @@ impl AppStore {
                 ..Default::default()
             },
         );
-        let saved = self.finish_note_action(id, result, "메모 색상을 저장하지 못했습니다.");
+        let saved = self.finish_note_action(id, NoteErrorAction::Color, result);
         cx.notify();
         saved
     }
