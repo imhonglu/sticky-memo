@@ -14,6 +14,15 @@ pub enum StorageError {
     /// 경로 조회나 파일 입출력에 실패하면 운영체제의 오류를 보존합니다.
     #[error("파일 입출력 오류: {0}")]
     Io(#[from] std::io::Error),
+    /// 미저장 복구 적용이 실패한 뒤 남은 복구 항목을 다시 기록하는 작업도 함께 실패했음을 보고합니다.
+    #[error("복구 적용 실패({apply}) 후 남은 복구 파일 저장도 실패했습니다: {persist}")]
+    RecoveryPersistFailed {
+        /// 복구 항목을 저장소에 적용하지 못한 최초 오류를 보존합니다.
+        #[source]
+        apply: Box<Self>,
+        /// 남은 복구 항목을 파일에 다시 기록하지 못한 입출력 오류를 보존합니다.
+        persist: std::io::Error,
+    },
     /// 시각을 `UTC`로 변환하거나 `RFC 3339` 형식으로 읽고 쓰지 못한 원인을 기록합니다.
     #[error("잘못된 시각 '{value}': {reason}")]
     InvalidTimestamp {

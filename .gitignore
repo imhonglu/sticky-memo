@@ -4,12 +4,15 @@
 # 릴리스 패키징 산출물을 제외합니다.
 /dist/
 
-# Windows 포터블·로컬 실행 시 생성되는 개발용 DB와 로그를 제외합니다.
+# Windows 포터블·로컬 실행 시 생성되는 개발용 DB, 로그, 복구 파일을 제외합니다.
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
 *.db
 *.log
+unsaved-recovery.json
+unsaved-recovery.corrupt.*.json
+unsaved-recovery.*.tmp
 .portable
 
 # OS와 편집기 메타데이터를 제외합니다.
