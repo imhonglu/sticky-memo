@@ -7,6 +7,7 @@ use gpui_kit::{AnyWindowHandle, App, Entity, WeakEntity, WindowId};
 
 use sticky_memo_domain::NoteId;
 
+use super::pin::EffectivePinState;
 use crate::sticky_view::StickyNoteView;
 
 /// 중복 생성 여부를 확인할 창을 식별합니다.
@@ -20,7 +21,7 @@ pub(super) enum WindowTarget {
 struct StickyWindow {
     handle: AnyWindowHandle,
     view: WeakEntity<StickyNoteView>,
-    effective_pinned: bool,
+    effective_pinned: EffectivePinState,
 }
 
 /// 열린 창과 비동기 생성 중인 창을 함께 추적합니다.
@@ -81,7 +82,7 @@ impl WindowRegistry {
             StickyWindow {
                 handle,
                 view,
-                effective_pinned: false,
+                effective_pinned: EffectivePinState::Verified(false),
             },
         );
     }
@@ -106,17 +107,22 @@ impl WindowRegistry {
         self.open_sticky_windows.contains_key(&id)
     }
 
-    /// 열린 창에 마지막으로 적용한 고정 상태를 반환합니다.
-    pub(super) fn effective_pinned(&self, id: NoteId) -> Option<bool> {
+    /// 열린 창의 고정 상태와 검증 여부를 반환합니다.
+    pub(super) fn effective_pin_state(&self, id: NoteId) -> Option<EffectivePinState> {
         self.open_sticky_windows
             .get(&id)
             .map(|entry| entry.effective_pinned)
     }
 
-    /// 롤백 결과까지 반영한 실제 고정 상태를 기록합니다.
-    pub(super) fn set_effective_pinned(&mut self, id: NoteId, pinned: bool) {
+    /// 스티키 창과 허브 창에 표시할 고정 상태를 반환합니다.
+    pub(super) fn effective_pinned(&self, id: NoteId) -> Option<bool> {
+        self.effective_pin_state(id).map(EffectivePinState::display)
+    }
+
+    /// 롤백 결과까지 반영한 고정 상태와 검증 여부를 기록합니다.
+    pub(super) fn set_effective_pin_state(&mut self, id: NoteId, state: EffectivePinState) {
         if let Some(entry) = self.open_sticky_windows.get_mut(&id) {
-            entry.effective_pinned = pinned;
+            entry.effective_pinned = state;
         }
     }
 

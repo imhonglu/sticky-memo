@@ -137,7 +137,8 @@ impl AppStore {
         self.windows.is_open(id)
     }
 
-    /// 열린 창은 마지막으로 적용된 고정 상태를, 닫힌 메모는 저장된 설정을 표시합니다.
+    /// 열린 창은 마지막으로 확인한 고정 상태를 표시하고 조회에 실패하면 직전 표시값을 유지합니다.
+    /// 닫힌 메모는 저장된 설정을 표시합니다.
     pub(crate) fn effective_pinned(&self, note: &Note) -> bool {
         self.windows
             .effective_pinned(note.id)

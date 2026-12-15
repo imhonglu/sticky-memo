@@ -46,7 +46,8 @@ flowchart TD
 ### 플랫폼 통합
 
 - `desktop.rs`의 `DesktopBridge`는 `tray.rs`의 `TrayController`와 `hotkey.rs`의 `HotKeyController`(`HotkeyConfig`)를 각각 초기화합니다. 일부 등록에 실패해도 성공한 기능은 유지합니다. 전역 이벤트 수신기를 공유하므로 프로세스당 하나만 활성화합니다.
-- `window/monitors.rs`는 활성 모니터의 작업 영역을 조회합니다. `window.rs`는 `active_monitors`를 재수출하고 Windows에서 항상 위에 표시를 변경할 때 `SetWindowPos` 호출 후 `WS_EX_TOPMOST` 비트가 요청과 일치하는지 확인합니다.
+- `window/monitors.rs`는 활성 모니터의 작업 영역을 조회하고 `window.rs`는 `active_monitors`를 재수출합니다.
+- `window.rs`의 `set_window_always_on_top`은 Windows에서 핸들 조회나 `SetWindowPos`가 실패하면 `PlatformError::WindowControl`을 반환합니다. 적용 후 `WS_EX_TOPMOST` 조회가 실패하면 한 번 더 조회합니다. `TopmostApplyOutcome`은 요청과 일치한 상태(`Applied`), 불일치한 실제 상태(`Mismatch`), 두 번 모두 조회에 실패한 상태(`Unverified`)를 구분합니다.
 - `autostart.rs`는 `AutoStart` 트레이트와 `OsAutoStart` 구현을 제공합니다. `autostart/win32.rs`는 Win32 FFI로 자동 실행 레지스트리 설정을 관리합니다.
 - `instance.rs`의 `SingleInstanceGuard`는 Windows에서 Named Mutex, 그 외 환경에서 파일 잠금으로 중복 실행을 막습니다. 비-Windows 테스트에서도 같은 경로에 별도 잠금 파일이 생기지 않도록 잠금 해제 후 파일을 남깁니다.
 
@@ -60,7 +61,7 @@ flowchart TD
 | `shortcuts.rs` | 로컬 액션·키 바인딩·OS별 표시 라벨을 한곳에서 정의합니다. |
 | `relative_time.rs` | 현지 시각을 기준으로 상대 시간과 날짜를 표시합니다. |
 | `app_state.rs`, `app_state/{notes,errors,persistence}.rs` | `AppStore`는 `errors.rs`의 `StoreErrorKind`로 오류를 구분하고 `persistence.rs`에서 편집 저장·설정을 처리합니다. `NoteCatalog`는 전체 목록과 검색 결과를 분리하고 초기 로드 실패 시 환영 메모 생성을 보류합니다. |
-| `app_state/{pin,windows,placement,lifecycle}.rs` | `PinFailure`로 적용·복원·저장·롤백 실패를 구분합니다. `WindowRegistry`가 열린 창을 추적하고 `placement.rs`·`lifecycle.rs`가 디스플레이 배치와 창 열기·복원·닫기를 처리합니다. |
+| `app_state/{pin,windows,placement,lifecycle}.rs` | `WindowRegistry`는 창별 `EffectivePinState`를 보관하고 `PinFailure`는 적용·복원·검증·저장·롤백 실패를 구분합니다. `placement.rs`·`lifecycle.rs`가 디스플레이 배치와 창 열기·복원·닫기를 처리합니다. |
 | `hub_view.rs`, `hub_view/{toolbar,card,feedback}.rs` | 허브 창에서 타이틀바·검색·필터, 메모 카드, 오류 배너와 빈 상태를 표시합니다. |
 | `sticky_view.rs`, `sticky_view/{editor,persistence,save}.rs` | 스티키 창의 편집기·미리보기 전환과 저장·닫기 수명 주기를 조율하고 `EditorSaveState`로 저장과 닫기를 구분합니다. |
 | `sticky_view/{header,status}.rs` | 타이틀바와 상태바를 렌더링하고 체크리스트 진행률과 저장·작업 오류를 표시합니다. |
@@ -93,7 +94,8 @@ sequenceDiagram
 ```
 
 - **단일 진실 공급원(Single Source of Truth)**: SQLite DB가 영구 저장 정본이고, 런타임 메모리 캐시와 열린 창 레지스트리는 `Entity<AppStore>`가 단독 소유합니다.
-- **자동 저장**: 스티키 창은 본문 변경을 300ms, 창 이동·크기 변경을 250ms 디바운스 후 저장합니다. 미리보기 전환 시에는 변경된 본문만 즉시 저장합니다. 색상과 항상 위에 표시 변경은 즉시 저장합니다.
+- **자동 저장**: 스티키 창은 본문 변경을 300ms, 창 이동·크기 변경을 250ms 디바운스 후 저장합니다. 미리보기 전환 시에는 변경된 본문만 즉시 저장합니다. 색상 변경은 즉시 저장합니다.
+- **항상 위에 표시** 설정은 요청과 일치하는 상태를 확인한 뒤에만 변경값을 DB에 저장합니다. 불일치하면 확인한 실제 값을 표시합니다. 적용·복원·롤백 결과가 `EffectivePinState::Unverified`이면 마지막 확인값은 화면에만 사용하고, 다음 요청이 표시값과 같아도 OS에 다시 적용하고 검증합니다.
 - **창 닫기·메모 삭제**: 대기 중인 편집 내용을 먼저 저장합니다. 저장에 실패하면 요청한 작업을 중단하고 창과 편집 내용을 유지합니다.
 - **대화형 앱 종료**: 트레이의 `PlatformEvent::Quit`과 macOS의 `Cmd+Q`·앱 메뉴 종료 액션(`QuitApp`)은 모두 `AppStore::request_quit`으로 연결합니다. `flush_all_interactive`는 열린 스티키 창마다 저장을 시도합니다. 실패한 메모가 있으면 개수와 ID를 기록하고 해당 창 하나를 활성화한 뒤 종료를 중단합니다. 모든 저장이 성공한 경우에만 `cx.quit()`을 호출합니다.
 - **OS·GPUI 앱 종료**: 종료를 취소할 수 없는 `on_app_quit` 단계에서는 `AppStore::flush_all_for_quit`이 각 창의 기준 본문, 편집한 본문과 좌표를 확보한 뒤 저장을 시도합니다. 창을 활성화하지 않고 실패한 항목만 모아 DB와 같은 디렉터리의 `unsaved-recovery.json`에 원자적으로 백업합니다. 종료 콜백이 실행되지 않는 프로세스 강제 종료나 전원 차단에는 이 백업이 동작하지 않습니다.
