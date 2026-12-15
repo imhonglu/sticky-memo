@@ -1,20 +1,32 @@
+//! 스티키 창의 위치와 크기를 복원하고 대상 모니터를 선택합니다.
+//!
+//! 도메인은 DPI 변환을 수행하지 않습니다. 호출자는 모든 [`WindowBounds`]와 [`MonitorRect`]를
+//! 논리 좌표 또는 물리 좌표 중 하나로 통일해 전달해야 합니다.
+
 use serde::{Deserialize, Serialize};
 
-/// 메모 창의 최소 너비를 정의합니다.
+/// 스티키 창의 최소 너비를 픽셀 단위로 정의합니다.
 pub const MIN_STICKY_WIDTH: f32 = 240.0;
-/// 메모 창의 최소 높이를 정의합니다.
+/// 스티키 창의 최소 높이를 픽셀 단위로 정의합니다.
 pub const MIN_STICKY_HEIGHT: f32 = 220.0;
-/// 메모 창의 기본 너비를 정의합니다.
+/// 새 스티키 창의 기본 너비를 픽셀 단위로 정의합니다.
 pub const DEFAULT_STICKY_WIDTH: f32 = 320.0;
-/// 메모 창의 기본 높이를 정의합니다.
+/// 새 스티키 창의 기본 높이를 픽셀 단위로 정의합니다.
 pub const DEFAULT_STICKY_HEIGHT: f32 = 360.0;
 
-/// 메모 창의 위치와 크기를 나타냅니다.
+/// 스티키 창의 위치와 크기를 픽셀 단위로 나타냅니다.
+///
+/// 도메인은 DPI 변환을 수행하지 않으므로 창과 모든 [`MonitorRect`]에
+/// 동일한 좌표계(논리 좌표 또는 물리 좌표)를 사용해야 합니다.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WindowBounds {
+    /// 창 왼쪽 가장자리의 가로 좌표를 지정하며 위치를 모르면 `None`을 사용합니다.
     pub x: Option<f32>,
+    /// 창 위쪽 가장자리의 세로 좌표를 지정하며 위치를 모르면 `None`을 사용합니다.
     pub y: Option<f32>,
+    /// 창의 너비를 지정하며 기본값으로 [`DEFAULT_STICKY_WIDTH`]를 사용합니다.
     pub width: f32,
+    /// 창의 높이를 지정하며 기본값으로 [`DEFAULT_STICKY_HEIGHT`]를 사용합니다.
     pub height: f32,
 }
 
@@ -30,7 +42,9 @@ impl Default for WindowBounds {
 }
 
 impl WindowBounds {
-    /// 유한하지 않은 좌표를 제거하고 창 크기를 기본값과 최소 크기 기준에 따라 보정합니다.
+    /// 각 축에서 유한하지 않은 좌표를 `None`으로, 유한하지 않은 크기를 기본값으로 교체합니다.
+    ///
+    /// 유한한 너비와 높이는 각각 [`MIN_STICKY_WIDTH`]와 [`MIN_STICKY_HEIGHT`] 이상으로 보정합니다.
     #[must_use]
     pub fn sanitized(self) -> Self {
         Self {
@@ -50,12 +64,18 @@ impl WindowBounds {
     }
 }
 
-/// 모니터가 차지하는 직사각형 영역을 나타냅니다.
+/// [`WindowBounds`]와 같은 좌표계에서 모니터의 작업 영역을 픽셀 단위로 나타냅니다.
+///
+/// 너비와 높이가 양수이고 네 변의 좌표가 모두 유한한 영역을 유효한 작업 영역으로 취급합니다.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MonitorRect {
+    /// 작업 영역의 왼쪽 경계를 지정하며 원점 왼쪽에서는 음수를 사용합니다.
     pub x: f32,
+    /// 작업 영역의 위쪽 경계를 지정하며 원점 위쪽에서는 음수를 사용합니다.
     pub y: f32,
+    /// 왼쪽 경계에서 오른쪽 경계까지의 거리를 지정합니다.
     pub width: f32,
+    /// 위쪽 경계에서 아래쪽 경계까지의 거리를 지정합니다.
     pub height: f32,
 }
 
@@ -69,12 +89,12 @@ impl MonitorRect {
             && (self.y + self.height).is_finite()
     }
 
-    /// 오른쪽과 아래쪽 경계를 제외한 영역에 점이 포함되는지 확인합니다.
+    /// 왼쪽과 위쪽 경계는 포함하고 오른쪽과 아래쪽 경계는 제외하여 점의 포함 여부를 판별합니다.
     pub fn contains_point(self, x: f32, y: f32) -> bool {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 
-    /// 두 영역의 교집합 면적을 계산하며 유효하지 않은 영역이 있으면 0을 반환합니다.
+    /// 두 작업 영역이 겹치는 면적을 제곱픽셀 단위로 계산하며 유효하지 않은 영역이 있으면 0을 반환합니다.
     pub fn intersection_area(self, other: Self) -> f32 {
         if !self.is_valid() || !other.is_valid() {
             return 0.0;
@@ -90,7 +110,26 @@ impl MonitorRect {
     }
 }
 
-/// 제목 표시줄을 잡을 수 있는 위치는 유지하고, 복구가 필요하면 첫 유효 화면을 사용합니다.
+/// 제목 표시줄을 잡을 수 있도록 창의 위치와 크기를 보정합니다.
+///
+/// 먼저 [`WindowBounds::sanitized`]를 적용합니다. 유효한 화면이 없거나 한 화면에
+/// 창 상단이 너비 64픽셀, 높이 48픽셀 이상 보이면 이 결과를 그대로 반환합니다.
+///
+/// 그 외에는 최소 크기를 유지하면서 첫 번째 유효한 화면에 맞춰 창을 축소하고 위치를 조정합니다.
+/// 좌표가 하나라도 없으면 두 축 모두 화면 중앙에 맞춥니다.
+///
+/// # Examples
+///
+/// ```
+/// # use sticky_memo_domain::{MonitorRect, WindowBounds, clamp_bounds_to_monitors};
+/// let screen = MonitorRect { x: 0.0, y: 0.0, width: 1000.0, height: 800.0 };
+/// let left = MonitorRect { x: -1000.0, ..screen };
+/// let saved = WindowBounds { x: Some(-900.0), y: Some(20.0), ..Default::default() };
+/// assert_eq!(clamp_bounds_to_monitors(saved, &[screen, left]), saved);
+///
+/// let restored = clamp_bounds_to_monitors(saved, &[screen]);
+/// assert_eq!((restored.x, restored.y), (Some(0.0), Some(20.0)));
+/// ```
 pub fn clamp_bounds_to_monitors(bounds: WindowBounds, monitors: &[MonitorRect]) -> WindowBounds {
     let bounds = bounds.sanitized();
     let mut screens = monitors.iter().copied().filter(|screen| screen.is_valid());
@@ -124,8 +163,22 @@ pub fn clamp_bounds_to_monitors(bounds: WindowBounds, monitors: &[MonitorRect]) 
     }
 }
 
-/// 보정된 창의 중심점을 포함하는 첫 번째 모니터의 인덱스를 반환합니다.
+/// 창 중심점을 포함하는 첫 번째 모니터의 인덱스를 0부터 세어 반환합니다.
+///
+/// 입력 좌표를 그대로 사용하므로 복원 위치를 보정하려면 먼저 [`clamp_bounds_to_monitors`]를 호출합니다.
+/// 경계에 있는 점은 [`MonitorRect::contains_point`]의 규칙을 따릅니다.
 /// 창 좌표가 하나라도 없거나 중심점을 포함하는 모니터가 없으면 `None`을 반환합니다.
+///
+/// # Examples
+///
+/// ```
+/// # use sticky_memo_domain::{MonitorRect, WindowBounds, target_monitor_index};
+/// let left = MonitorRect { x: 0.0, y: 0.0, width: 1000.0, height: 800.0 };
+/// let right = MonitorRect { x: 1000.0, ..left };
+/// let bounds = WindowBounds { x: Some(850.0), y: Some(0.0), width: 300.0, height: 300.0 };
+/// assert_eq!(target_monitor_index(&bounds, &[left, right]), Some(1));
+/// assert_eq!(target_monitor_index(&bounds, &[left]), None);
+/// ```
 pub fn target_monitor_index(bounds: &WindowBounds, monitors: &[MonitorRect]) -> Option<usize> {
     let x = bounds.x?;
     let y = bounds.y?;

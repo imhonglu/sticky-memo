@@ -13,7 +13,10 @@ use sticky_memo_domain::{Note, NoteFilter, NoteId, NotePatch, StickyColor, Windo
 use self::row::{format_timestamp, read_note};
 use crate::{error::StorageError, migrations::run_migrations, repository::NoteRepository};
 
-/// `SQLite`에 메모를 저장하고 본문 검색을 지원합니다.
+/// `SQLite`로 [`NoteRepository`]를 구현하고 `FTS5 trigram` 색인으로 본문 검색을 지원합니다.
+///
+/// 파일에 저장하려면 [`Self::open`]을, 메모리에서만 사용하려면 [`Self::open_in_memory`]를 호출합니다.
+#[doc(alias = "FTS5")]
 pub struct SqliteNoteRepository {
     conn: Connection,
 }
@@ -26,11 +29,16 @@ impl fmt::Debug for SqliteNoteRepository {
 }
 
 impl SqliteNoteRepository {
-    /// 지정한 경로의 SQLite 데이터베이스를 열거나 새로 생성합니다.
+    /// 지정한 경로의 `SQLite` 데이터베이스를 열거나 새로 생성합니다.
+    ///
+    /// 필요한 상위 디렉터리를 만들고 `WAL` 저널 모드를 확인한 뒤 스키마를 초기화합니다.
     ///
     /// # Errors
     ///
-    /// 상위 디렉터리 생성, 데이터베이스 연결, WAL 설정 또는 초기화에 실패하면 [`StorageError`]를 반환합니다.
+    /// - 상위 디렉터리를 만들 수 없으면 [`StorageError::Io`]를 반환합니다.
+    /// - 데이터베이스 연결이나 설정, 스키마 초기화 중 `SQLite` 오류가 발생하면 [`StorageError::Sqlite`]를 반환합니다.
+    /// - 설정 후 저널 모드가 `WAL`이 아니면 [`StorageError::UnexpectedJournalMode`]를 반환합니다.
+    /// - 지원하지 않는 스키마 버전이면 [`StorageError::UnsupportedSchemaVersion`]을 반환합니다.
     pub fn open(path: &Path) -> Result<Self, StorageError> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -38,11 +46,36 @@ impl SqliteNoteRepository {
         Self::initialize(Connection::open(path)?, true)
     }
 
-    /// 메모리에서만 유지되는 SQLite 저장소를 생성합니다.
+    /// 호출할 때마다 메모리에 독립된 빈 `SQLite` 저장소를 생성합니다.
+    ///
+    /// 저장소를 해제하면 저장한 메모도 함께 사라집니다.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use time::OffsetDateTime;
+    ///
+    /// use sticky_memo_domain::{Note, NoteFilter, StickyColor};
+    /// use sticky_memo_storage::{NoteRepository, SqliteNoteRepository, StorageError};
+    ///
+    /// let repo = SqliteNoteRepository::open_in_memory()?;
+    /// let note = Note::new("주간 회의록 정리", StickyColor::Sky, OffsetDateTime::UNIX_EPOCH);
+    /// repo.create(&note)?;
+    /// assert_eq!(repo.get(note.id)?.as_ref(), Some(&note));
+    ///
+    /// let mut filter = NoteFilter {
+    ///     search: "회의록".into(),
+    ///     ..NoteFilter::default()
+    /// };
+    /// assert_eq!(repo.list(&filter)?, [note]);
+    /// filter.search = "장보기".into();
+    /// assert!(repo.list(&filter)?.is_empty());
+    /// # Ok::<(), StorageError>(())
+    /// ```
     ///
     /// # Errors
     ///
-    /// 데이터베이스 연결 또는 초기화에 실패하면 [`StorageError`]를 반환합니다.
+    /// 데이터베이스 연결 또는 스키마 초기화에 실패하면 [`StorageError::Sqlite`]를 반환합니다.
     pub fn open_in_memory() -> Result<Self, StorageError> {
         Self::initialize(Connection::open_in_memory()?, false)
     }

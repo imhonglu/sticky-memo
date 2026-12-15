@@ -1,3 +1,5 @@
+//! 전역 단축키를 등록하고 키 누름을 앱의 작업 요청으로 변환합니다.
+
 use std::collections::HashMap;
 use std::fmt;
 
@@ -9,12 +11,22 @@ use global_hotkey::{
 use crate::desktop::PlatformEvent;
 use crate::error::PlatformError;
 
-/// 새 메모와 허브 창에 사용할 전역 단축키를 지정합니다.
+/// [`DesktopBridge::try_start`](crate::DesktopBridge::try_start)에 전달할 전역 단축키를 지정합니다.
+///
+/// # Examples
+///
+/// ```
+/// use sticky_memo_platform::HotkeyConfig;
+///
+/// let config = HotkeyConfig::default();
+/// assert_eq!(config.new_note_label, "Ctrl+Alt+N");
+/// assert_eq!(config.toggle_hub_label, "Ctrl+Alt+M");
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HotkeyConfig {
-    /// 새 메모 생성 단축키를 지정합니다.
+    /// 새 메모 생성 요청([`PlatformEvent::NewNote`])에 사용할 키 조합을 지정합니다.
     pub new_note_label: &'static str,
-    /// 허브 창 표시 전환 단축키를 지정합니다.
+    /// 허브 창 표시 전환 요청([`PlatformEvent::ToggleHub`])에 사용할 키 조합을 지정합니다.
     pub toggle_hub_label: &'static str,
 }
 

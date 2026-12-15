@@ -1,3 +1,5 @@
+//! 메모를 마크다운 문자열로 변환하거나 디렉터리에 `.md` 파일로 저장합니다.
+
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -11,7 +13,23 @@ use sticky_memo_domain::Note;
 
 use crate::StorageError;
 
-/// 메모의 메타데이터와 본문을 Markdown 문자열로 변환합니다.
+/// [`Note`]의 본문 앞에 메타데이터를 붙여 마크다운 문자열을 반환합니다.
+///
+/// 생성·수정 시각은 `RFC 3339` 형식으로 기록하고, 변환할 수 없으면 기본 문자열 표현을 사용합니다.
+///
+/// # Examples
+///
+/// ```rust
+/// use time::OffsetDateTime;
+///
+/// use sticky_memo_domain::{Note, StickyColor};
+/// use sticky_memo_storage::export_note_markdown;
+///
+/// let note = Note::new("# 장보기\n- [ ] 우유", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
+/// let markdown = export_note_markdown(&note);
+/// assert!(markdown.starts_with(&format!("---\nid: {}\n", note.id)));
+/// assert!(markdown.ends_with("---\n\n# 장보기\n- [ ] 우유"));
+/// ```
 pub fn export_note_markdown(note: &Note) -> String {
     let timestamp = |t: OffsetDateTime| t.format(&Rfc3339).unwrap_or_else(|_| t.to_string());
     format!(
@@ -25,14 +43,32 @@ pub fn export_note_markdown(note: &Note) -> String {
     )
 }
 
-/// 삭제되지 않은 메모를 기존 파일과 이름이 겹치지 않게 저장하고 파일 경로를 반환합니다.
+/// 휴지통의 메모를 제외하고 각 메모를 `.md` 파일로 저장한 뒤 입력 순서대로 파일 경로를 반환합니다.
 ///
-/// 첫 오류에서 중단하며 이미 내보낸 파일은 유지합니다.
-/// 하드 링크를 지원하지 않는 파일 시스템에서는 쓰는 중인 파일이 보일 수 있습니다.
+/// 대상 디렉터리가 없으면 생성하고, 파일 이름이 겹치면 숫자 접미사를 붙여 기존 파일을 보존합니다.
+/// 하드 링크 생성 시 [`std::io::ErrorKind::Unsupported`]가 발생한 경우에만 대상 파일을 새로 만들어
+/// 직접 작성합니다. 이때는 쓰기가 끝나기 전에 일부 내용이 보일 수 있습니다.
+///
+/// # Examples
+///
+/// ```rust,no_run
+/// use std::path::Path;
+///
+/// use time::OffsetDateTime;
+///
+/// use sticky_memo_domain::{Note, StickyColor};
+/// use sticky_memo_storage::{StorageError, export_notes_to_dir};
+///
+/// let note = Note::new("장보기", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
+/// let paths = export_notes_to_dir(&[note], Path::new("exports"))?;
+/// assert_eq!(paths.len(), 1);
+/// # Ok::<(), StorageError>(())
+/// ```
 ///
 /// # Errors
 ///
-/// 디렉터리나 파일을 만들거나 파일에 쓰지 못하면 [`StorageError`]를 반환합니다.
+/// 디렉터리나 파일 생성, 쓰기, 동기화에 실패하거나 하드 링크 생성 중 처리할 수 없는 오류가 발생하면
+/// [`StorageError::Io`]를 반환합니다. 이때 내보내기를 중단하고 이미 내보낸 파일은 유지합니다.
 pub fn export_notes_to_dir(notes: &[Note], dir: &Path) -> Result<Vec<PathBuf>, StorageError> {
     fs::create_dir_all(dir)?;
     let mut paths = Vec::new();

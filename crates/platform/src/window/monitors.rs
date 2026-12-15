@@ -9,8 +9,22 @@ const DEFAULT_WORK_AREA: MonitorRect = MonitorRect {
     height: 900.0,
 };
 
-/// 주 모니터의 작업 영역을 맨 앞에 두고 활성 모니터의 작업 영역을 반환합니다.
-/// 조회 결과가 없거나 조회를 지원하지 않으면 기본 작업 영역 하나를 반환합니다.
+/// 활성 모니터의 작업 영역을 픽셀 단위로 반환합니다.
+///
+/// Windows에서는 Win32의 `rcWork` 작업 영역을 별도의 DPI 변환 없이 [`MonitorRect`]로 반환합니다.
+/// 정상적으로 조회된 주 모니터가 있으면 해당 작업 영역을 목록 맨 앞에 배치합니다.
+/// 유효한 작업 영역을 찾지 못하거나 조회를 지원하지 않는 운영체제에서는
+/// 원점 `(0, 0)`에서 시작하는 1440 × 900 픽셀의 기본 작업 영역 하나를 반환합니다.
+///
+/// # Examples
+///
+/// ```
+/// use sticky_memo_platform::active_monitors;
+///
+/// let areas = active_monitors();
+/// assert!(!areas.is_empty());
+/// assert!(areas.iter().all(|area| area.width > 0.0 && area.height > 0.0));
+/// ```
 pub fn active_monitors() -> Vec<MonitorRect> {
     #[cfg(target_os = "windows")]
     {
