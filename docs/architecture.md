@@ -39,15 +39,16 @@ flowchart TD
 
 ### 도메인과 화면 표현
 
-`crates/domain/src`에서 `note_id.rs`는 식별자, `note.rs`는 메모와 수정·삭제·복원 가능 조건, `error.rs`는 도메인 오류를 정의합니다. `markdown.rs`는 코드 블록을 제외하고 GFM 체크리스트를 집계하거나 토글합니다. `window.rs`는 주어진 작업 영역을 기준으로 창 좌표를 보정하고 대상 모니터를 선택합니다.
+`crates/domain/src`에서 `note_id.rs`는 식별자, `note.rs`는 메모와 수정·삭제·복원 가능 조건, `error.rs`는 도메인 오류를 정의합니다. `markdown/parser.rs`는 코드 블록을 제외하고 체크박스의 위치와 상태를 판별합니다. `markdown.rs`는 이 결과를 바탕으로 GFM 체크리스트를 집계하거나 토글합니다. `window.rs`는 주어진 작업 영역을 기준으로 창 좌표를 보정하고 대상 모니터를 선택합니다.
 
-`color.rs`는 색상 식별자와 직렬화만 담당합니다. `crates/app/src/theme.rs`가 허브 창·스티키 창의 색상·타이포그래피·여백·반경 토큰, 다크 판정, 한국어 라벨, WCAG 대비 검증, 편집기·마크다운 스타일을 관리합니다.
+`color.rs`는 색상 식별자와 직렬화만 담당합니다. `crates/app/src/theme.rs`와 하위 `theme/` 모듈(`palette`, `contrast`, `buttons`, `editor`)이 허브 창·스티키 창의 색상·타이포그래피·여백·반경 토큰, 다크 판정, 한국어 라벨, WCAG 대비 검증, 편집기·마크다운 스타일을 관리합니다.
 
 ### 플랫폼 통합
 
 - `desktop.rs`의 `DesktopBridge`는 `tray.rs`의 `TrayController`와 `hotkey.rs`의 `HotKeyController`(`HotkeyConfig`)를 각각 초기화합니다. 일부 등록에 실패해도 성공한 기능은 유지합니다. 전역 이벤트 수신기를 공유하므로 프로세스당 하나만 활성화합니다.
-- `window.rs`는 모니터 작업 영역을 조회합니다. Windows에서는 항상 위에 표시를 변경할 때 `SetWindowPos` 호출 후 `WS_EX_TOPMOST` 비트가 요청과 일치하는지 확인합니다.
-- `autostart.rs`는 `AutoStart` 트레이트와 `OsAutoStart` 구현을 제공합니다. `instance.rs`의 `SingleInstanceGuard`는 Windows에서 Named Mutex, 그 외 환경에서 파일 잠금으로 중복 실행을 막습니다. 비-Windows 테스트에서도 같은 경로에 별도 잠금 파일이 생기지 않도록 잠금 해제 후 파일을 남깁니다.
+- `window/monitors.rs`는 활성 모니터의 작업 영역을 조회합니다. `window.rs`는 `active_monitors`를 재수출하고 Windows에서 항상 위에 표시를 변경할 때 `SetWindowPos` 호출 후 `WS_EX_TOPMOST` 비트가 요청과 일치하는지 확인합니다.
+- `autostart.rs`는 `AutoStart` 트레이트와 `OsAutoStart` 구현을 제공합니다. `autostart/win32.rs`는 Win32 FFI로 자동 실행 레지스트리 설정을 관리합니다.
+- `instance.rs`의 `SingleInstanceGuard`는 Windows에서 Named Mutex, 그 외 환경에서 파일 잠금으로 중복 실행을 막습니다. 비-Windows 테스트에서도 같은 경로에 별도 잠금 파일이 생기지 않도록 잠금 해제 후 파일을 남깁니다.
 
 ## 3. 멀티 창 상태 동기화 흐름
 
@@ -58,11 +59,11 @@ flowchart TD
 | `main.rs`, `assets.rs` | 앱을 초기화하고 의존성을 조립하며 앱 아이콘과 GPUI 기본 에셋을 제공합니다. |
 | `shortcuts.rs` | 로컬 액션·키 바인딩·OS별 표시 라벨을 한곳에서 정의합니다. |
 | `relative_time.rs` | 현지 시각을 기준으로 상대 시간과 날짜를 표시합니다. |
-| `app_state.rs`, `app_state/notes.rs` | `AppStore`는 `StoreErrorKind`로 오류를 구분합니다. `NoteCatalog`는 전체 목록과 검색 결과를 분리하고 초기 로드 실패 시 환영 메모 생성을 보류합니다. |
-| `app_state/pin.rs`, `app_state/windows.rs` | `PinFailure`로 적용·복원·저장·롤백 실패를 구분합니다. `WindowRegistry`는 생성 중인 창과 열린 창, 실제 고정 상태를 추적합니다. |
-| `hub_view.rs` | 허브 창에서 목록·검색 결과를 표시하고 목록 로드 실패 시 다시 불러올 수 있게 합니다. |
-| `sticky_view.rs`, `sticky_view/save.rs` | 스티키 창의 편집·미리보기 전환을 조율하고 `EditorSaveState`로 저장과 닫기를 구분합니다. |
-| `sticky_view/header.rs`, `sticky_view/status.rs` | 타이틀바와 상태바를 렌더링하고 체크리스트 진행률과 저장·작업 오류를 표시합니다. |
+| `app_state.rs`, `app_state/{notes,errors,persistence}.rs` | `AppStore`는 `errors.rs`의 `StoreErrorKind`로 오류를 구분하고 `persistence.rs`에서 편집 저장·설정을 처리합니다. `NoteCatalog`는 전체 목록과 검색 결과를 분리하고 초기 로드 실패 시 환영 메모 생성을 보류합니다. |
+| `app_state/{pin,windows,placement,lifecycle}.rs` | `PinFailure`로 적용·복원·저장·롤백 실패를 구분합니다. `WindowRegistry`가 열린 창을 추적하고 `placement.rs`·`lifecycle.rs`가 디스플레이 배치와 창 열기·복원·닫기를 처리합니다. |
+| `hub_view.rs`, `hub_view/{toolbar,card,feedback}.rs` | 허브 창에서 타이틀바·검색·필터, 메모 카드, 오류 배너와 빈 상태를 표시합니다. |
+| `sticky_view.rs`, `sticky_view/{editor,persistence,save}.rs` | 스티키 창의 편집기·미리보기 전환과 저장·닫기 수명 주기를 조율하고 `EditorSaveState`로 저장과 닫기를 구분합니다. |
+| `sticky_view/{header,status}.rs` | 타이틀바와 상태바를 렌더링하고 체크리스트 진행률과 저장·작업 오류를 표시합니다. |
 
 GPUI·Windows UI 회귀 방지 규칙은 [에이전트 작업 지침](../AGENTS.md#ui디자인-규칙)을, 시각 기준과 색상 토큰은 [디자인 시스템](design.md)을 따릅니다.
 
@@ -98,11 +99,11 @@ sequenceDiagram
 - **새 메모 배치**: `AppStore::create_and_open_note`는 열려 있거나 생성 중인 스티키 창 수 `n`(10개 주기)에 따라 `(100 + 24n, 100 + 24n)` 위치에 새 메모를 엽니다.
 - **플랫폼 이벤트 브리지**: 앱은 120ms 주기로 `DesktopBridge` 이벤트를 폴링합니다. 트레이의 `ShowHub`는 허브 창을 열거나 앞으로 가져오고, 전역 단축키의 `ToggleHub`는 허브 창을 열거나 닫습니다.
 - **중복 창 방지**: 이미 열린 `NoteId`를 허브 창에서 다시 클릭하면 새 창을 만들지 않고 기존 `AnyWindowHandle`을 활성화(`activate_window`)합니다.
-- **다중 모니터 복원**은 `app_state/windows.rs`에서 GPUI `cx.displays()`의 논리 작업 영역을 기준으로 처리합니다. 도메인의 `clamp_bounds_to_monitors`로 좌표를 보정한 뒤 `target_monitor_index`로 모니터를 골라 `WindowOptions.display_id`를 지정합니다. 목록이 비면 `platform`의 `active_monitors()`로 작업 영역을 조회해 좌표만 보정합니다.
+- **다중 모니터 복원**은 `app_state/placement.rs`에서 GPUI `cx.displays()`의 논리 작업 영역을 기준으로 처리합니다. 도메인의 `clamp_bounds_to_monitors`로 좌표를 보정한 뒤 `target_monitor_index`로 모니터를 골라 `WindowOptions.display_id`를 지정합니다. 목록이 비면 `platform`의 `active_monitors()`로 작업 영역을 조회해 좌표만 보정합니다.
 
 ## 4. SQLite 스키마 설계 (WAL + FTS5 trigram)
 
-`crates/storage/src/lib.rs`는 모듈 선언과 재수출만 담당합니다. `repository.rs`는 `NoteRepository` 계약을 정의하고 `sqlite.rs`는 연결과 트랜잭션을 관리합니다. `paths.rs`는 설치형·포터블 경로를 결정하고 `test_temp_dir.rs`는 `#[cfg(test)]`에서만 임시 디렉터리를 관리합니다.
+`crates/storage/src/lib.rs`는 모듈 선언과 재수출만 담당합니다. `repository.rs`는 `NoteRepository` 계약을 정의하고 `sqlite.rs`는 연결과 트랜잭션을 관리합니다. `sqlite/row.rs`는 SQLite 행을 메모로 복원하고 저장 시각을 RFC 3339 형식으로 변환합니다. `sqlite/search.rs`는 필터와 FTS5로 검색 후보를 좁힌 뒤 메모 원문과 대조합니다. `paths.rs`는 설치형·포터블 경로를 결정하고 `test_temp_dir.rs`는 `#[cfg(test)]`에서만 임시 디렉터리를 관리합니다.
 
 ### 연결과 마이그레이션
 
@@ -148,7 +149,7 @@ PRAGMA user_version = 1;
 
 `migrations.rs`의 `notes_ai`와 `notes_ad`는 삽입·삭제 시 외부 콘텐츠 색인을 동기화합니다. `notes_au`는 `body` 또는 `rowid`가 바뀔 때만 기존 항목을 지우고 다시 색인합니다.
 
-`sqlite_search.rs`는 검색어의 앞뒤 공백을 제거하고 Rust의 `to_lowercase()`로 소문자로 변환합니다. 빈 검색어는 본문을 제한하지 않습니다.
+`sqlite/search.rs`는 검색어의 앞뒤 공백을 제거하고 Rust의 `to_lowercase()`로 소문자로 변환합니다. 빈 검색어는 본문을 제한하지 않습니다.
 
 1. 변환한 검색어가 3자 이상이면 FTS5 trigram 구문 검색으로 후보를 좁힙니다. NUL, 비ASCII 소문자 또는 결합 윗점(`U+0307`)이 있으면 색인에서 후보가 누락될 수 있어 이 단계를 건너뜁니다.
 2. 짧은 검색어와 FTS5 후보 모두 본문을 같은 방식으로 소문자로 변환해 `contains`로 대조합니다. SQL·FTS 구문 문자와 NUL도 리터럴로 취급합니다.

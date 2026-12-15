@@ -32,8 +32,8 @@ sticky-memo-app (GPUI 멀티 창 UI, 바이너리)
 
 - `domain`은 OS, 파일시스템, DB, GPUI에 의존하지 않습니다. `domain/src/note.rs`의 `Note`처럼 불변식을 먼저 정의합니다. `can_edit`와 `can_soft_delete`는 활성 메모에, `can_restore`는 휴지통의 메모에만 참입니다. 창의 열림 여부는 이 조건에 영향을 주지 않습니다.
 - `storage`는 `NoteRepository` 계약을 구현합니다. 메모를 읽은 뒤 상태가 바뀔 수 있으므로 `storage/src/sqlite.rs`에서 쓰기 문의 `WHERE`에 삭제 상태 조건을 넣어 원자적으로 강제합니다. ID만으로 영구 삭제하는 `purge`는 예외입니다.
-- `platform`은 자동 실행에 `AutoStart` 트레이트를, 창 제어와 모니터 조회에 타깃별 함수(`window.rs`)를 사용합니다. 단일 인스턴스·트레이·전역 단축키는 각각 `instance.rs`, `tray.rs`, `hotkey.rs`의 구조체로 감쌉니다. Windows 전용 코드는 `#[cfg(target_os = "windows")]`로 격리하고 macOS 개발용 구현을 함께 유지합니다.
-- `app`은 GPUI 창과 공유 상태를 조율합니다. 색상 식별자는 `domain`에 두고 팔레트·다크 판정·한국어 라벨은 `app/src/theme.rs`에 둡니다. SQL이나 Win32 FFI를 직접 작성하지 않습니다.
+- `platform`은 자동 실행 계약(`AutoStart`)을 `autostart.rs`에 정의하고 Windows용 FFI를 `autostart/win32.rs`에 둡니다. 창 제어는 `window.rs`에서, 모니터 조회는 `window/monitors.rs`에서 처리합니다. 단일 인스턴스·트레이·전역 단축키는 각각 `instance.rs`, `tray.rs`, `hotkey.rs`의 구조체로 감쌉니다. Windows 전용 코드는 `#[cfg(target_os = "windows")]`로 격리하고 macOS 개발용 구현을 함께 유지합니다.
+- `app`은 GPUI 창과 공유 상태를 조율합니다. 색상 식별자는 `domain`에 두고 팔레트·다크 판정·한국어 라벨은 `app/src/theme` 모듈에 둡니다. SQL이나 Win32 FFI를 직접 작성하지 않습니다.
 
 > **왜 크레이트를 나누는가?**
 > `gpui-kit`은 그래픽·UI 의존성이 커서 첫 컴파일과 재링크 비용이 큽니다. `domain`, `storage`, `platform`을 분리하면 업무 로직과 SQLite 검색 테스트(`cargo nextest run -p sticky-memo-domain -p sticky-memo-storage`)가 GPUI를 다시 빌드하지 않고 수 초 안에 끝납니다.
@@ -130,11 +130,11 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 
 | 계층 | 위치 | 검증 도구 | 목적 |
 | --- | --- | --- | --- |
-| 도메인 단위 테스트 | `crates/domain/src/*.rs` | `cargo nextest run` | 메모 상태 전이 조건, 체크리스트 파싱/토글, 다중 모니터 좌표 클램핑 |
-| 저장소 테스트 | `crates/storage/src/{sqlite,migrations,paths,export}.rs` | `cargo nextest run` | 인메모리/임시 파일 SQLite 마이그레이션, WAL, 상태별 쓰기 조건, 한글·Unicode·NUL 검색, 경로 해석, `.md` 내보내기 |
-| 플랫폼 계약 테스트 | `crates/platform/src/*.rs` | `cargo nextest run` | 단일 인스턴스, 브리지 이벤트, 아이콘, 단축키 파싱, 자동 실행 명령 조합, 모니터 폴백 |
+| 도메인 단위 테스트 | `crates/domain/src/**/*.rs` | `cargo nextest run` | 메모 상태 전이 조건, 체크리스트 파싱/토글, 다중 모니터 좌표 클램핑 |
+| 저장소 테스트 | `crates/storage/src/{sqlite,sqlite/row,migrations,paths,export}.rs` | `cargo nextest run` | 인메모리/임시 파일 SQLite 마이그레이션, WAL, 상태별 쓰기 조건, 한글·Unicode·NUL 검색, 경로 해석, `.md` 내보내기 |
+| 플랫폼 계약 테스트 | `crates/platform/src/**/*.rs` | `cargo nextest run` | 단일 인스턴스, 브리지 이벤트, 아이콘, 단축키 파싱, 자동 실행 명령 조합, 모니터 폴백 |
 | 앱 상태 테스트 | `crates/app/src/app_state.rs`, `app_state/*.rs` | `cargo nextest run` | 다중 모니터 창 복원, 저장·복구 흐름 |
-| 화면 스타일 테스트 | `crates/app/src/theme.rs` | `cargo nextest run` | WCAG 색상 대비, 마크다운 스타일 |
+| 화면 스타일 테스트 | `crates/app/src/theme/*.rs` | `cargo nextest run` | WCAG 색상 대비, 팔레트, 마크다운 스타일 |
 | 편집·저장 상태 테스트 | `crates/app/src/sticky_view/save.rs` | `cargo nextest run` | 본문·좌표 저장 실패와 재시도, 닫기 및 미리보기 전환 조건 |
 | 빌드·스모크 | 로컬 macOS `mise run dev` + CI `windows-latest`, `macos-latest` | `mise run check` | GPUI 컴파일, 린트, 라이선스, 양쪽 OS 타깃 회귀 검증 |
 
