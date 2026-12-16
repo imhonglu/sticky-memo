@@ -290,12 +290,15 @@ fn font_list(
     list
 }
 
-fn shortcut_rows(hub: &HubSurface) -> [Div; 7] {
+fn shortcut_rows(hub: &HubSurface) -> [Div; 10] {
     let global = HotkeyConfig::default();
     [
         ("새 메모", LocalShortcut::NewNote.label()),
         ("메모 목록", LocalShortcut::ShowNoteList.label()),
-        ("미리보기", LocalShortcut::TogglePreview.label()),
+        ("원문 전환", LocalShortcut::TogglePreview.label()),
+        ("굵게", LocalShortcut::ToggleBold.label()),
+        ("기울임", LocalShortcut::ToggleItalic.label()),
+        ("밑줄", LocalShortcut::ToggleUnderline.label()),
         ("상단 고정", LocalShortcut::ToggleAlwaysOnTop.label()),
         ("메모 검색", LocalShortcut::FocusSearch.label()),
         ("새 메모 (전역)", global.new_note_label.into()),

@@ -5,7 +5,7 @@
 ## 1. 목표와 제약
 
 - **제품 형태**: Windows Sticky Notes 스타일의 멀티 창 플로팅 스티키 메모 앱 (개별 스티키 창 + 메모 목록과 검색을 담당하는 허브 창(`NoteHubView`))
-- **편집 경험**: 마크다운 원문 편집 + 인터랙티브 체크리스트 토글/미리보기, Windows 한글 IME 호환
+- **편집 경험**: 마크다운 위지윅 블록 편집과 원문 편집 전환, 체크리스트 토글, Windows 한글 IME 호환
 - **데이터 신뢰성**: 아래 상태의 자동 저장과 크래시 복구, 한글 부분 검색
   - 본문, 창 위치·크기
   - 색상, 상단 고정 상태, 열림 상태
@@ -32,7 +32,7 @@ flowchart TD
 
 | 크레이트 | 소유 책임 | 금지 경계 |
 | --- | --- | --- |
-| `sticky-memo-domain` | 값 모델(`AppSettings`, `Note`, `NoteId`(UUID v7), `NoteColor`, `StickyColor`, `CustomColorPreset`, `WindowBounds`, `MonitorRect`), 메모 상태 전이 조건, 체크리스트 집계·토글, 창 좌표 보정·모니터 선택 | 화면 표현 정책, OS API, SQL, 파일 I/O, GPUI 타입, `unsafe` |
+| `sticky-memo-domain` | 값 모델(`AppSettings`, `Note`, `NoteId`(UUID v7), `NoteColor`, `StickyColor`, `CustomColorPreset`, `WindowBounds`, `MonitorRect`), 메모 상태 전이 조건, 마크다운 블록 편집·인라인 서식, 체크리스트 집계·토글, 창 좌표 보정·모니터 선택 | 화면 표현 정책, OS API, SQL, 파일 I/O, GPUI 타입, `unsafe` |
 | `sticky-memo-storage` | `NoteRepository`·`SettingsRepository`·`ColorPresetRepository` 트레이트, SQLite WAL과 `busy_timeout`, `user_version` 마이그레이션, FTS5 trigram 검색, 설치형·포터블 경로 해석, `.md` 내보내기 | UI 상태, Win32 FFI, `unsafe` |
 | `sticky-memo-platform` | `DesktopBridge`(트레이 `tray-icon`, 전역 단축키 `global-hotkey`, `PlatformEvent`), `AutoStart`/`OsAutoStart`(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), `SingleInstanceGuard`, `active_monitors`, `set_window_always_on_top`(`HWND_TOPMOST`) | SQL, GPUI 뷰 렌더 로직 (Win32 FFI만 제한적 `unsafe`) |
 | `sticky-memo-app` | `AppStore`(`Entity<AppStore>`), 허브 창(`NoteHubView`), 스티키 창(`StickyNoteView`), 색상·스타일, 멀티 창 동기화, 디바운스 자동 저장, 120ms 플랫폼 이벤트 폴링 브리지 | 직접 SQL 작성, 직접 Win32 FFI, `unsafe` |
@@ -40,6 +40,10 @@ flowchart TD
 ### 도메인과 화면 표현
 
 `crates/domain/src`에서 `note_id.rs`는 식별자, `note.rs`는 메모와 수정·삭제·복원 가능 조건, `error.rs`는 도메인 오류를 정의합니다. `markdown/parser.rs`는 코드 블록을 제외하고 체크박스의 위치와 상태를 판별합니다. `markdown.rs`는 이 결과를 바탕으로 GFM 체크리스트를 집계하거나 토글합니다. `window.rs`는 주어진 작업 영역을 기준으로 창 좌표를 보정하고 대상 모니터를 선택합니다.
+
+[markdown/blocks.rs](../crates/domain/src/markdown/blocks.rs)는 `parse_blocks`로 마크다운을 `MarkdownBlock` 목록으로 분해하고 `serialize_blocks`로 다시 조립합니다. 문단의 자동 승격, 커서 위치에서의 분할과 목록 이어쓰기, 블록 시작점에서의 서식 해제와 병합을 처리합니다. 표는 줄바꿈을 정규화한 원문을 `Raw` 블록에 보관합니다.
+
+[markdown/inline.rs](../crates/domain/src/markdown/inline.rs)의 `parse_inline`은 평문과 굵게·기울임·밑줄·취소선·인라인 코드의 UTF-8 바이트 범위를 반환합니다. `toggle_inline_format`은 굵게·기울임·밑줄 기호를 추가하거나 제거한 원문과 새 선택 범위를 반환합니다.
 
 [settings.rs](../crates/domain/src/settings.rs)의 `AppSettings`는 모든 메모가 공유하는 본문 글꼴과 글자 크기를 담습니다. 기본값은 시스템 기본 글꼴(`None`)과 `BodyFontSize::Medium`입니다. `BodyFontSize`는 글자 크기와 행간을 네 단계로 묶고, 저장 식별자(`13`·`14`·`16`·`18`)를 파싱할 때 지원하지 않는 값이면 `ParseBodyFontSizeError`를 반환합니다.
 
@@ -66,12 +70,14 @@ flowchart TD
 | `main.rs`, `assets.rs` | 앱을 초기화하고 의존성을 조립하며 앱 아이콘과 GPUI 기본 에셋을 제공합니다. |
 | [theme/fonts.rs](../crates/app/src/theme/fonts.rs) | `FontCatalog`는 시스템 글꼴에서 세로쓰기용·내부용·지정된 기호 전용 글꼴과 중복 이름을 제외하고 권장·기타 목록을 구성합니다. 두 목록에서 대소문자를 구분하지 않고 부분 문자열을 검색합니다. |
 | [theme/oklch.rs](../crates/app/src/theme/oklch.rs), [theme/palette.rs](../crates/app/src/theme/palette.rs) | `derive_custom_sticky_theme`은 배경색에서 OKLCH 팔레트를 파생하고 대비 보정 여부와 최소 대비율을 반환합니다. `resolve_sticky_theme`과 `resolve_color_label`은 프리셋을 찾지 못하면 크림색 테마와 이름을 반환합니다. |
-| `shortcuts.rs` | 로컬 액션·키 바인딩·OS별 표시 라벨을 한곳에서 정의합니다. |
+| `shortcuts.rs` | 원문 전환(`TogglePreview`)과 굵게·기울임·밑줄(`ToggleBold`·`ToggleItalic`·`ToggleUnderline`) 등 앱 액션을 정의합니다. 각각 Windows에서는 `Ctrl+E`·`Ctrl+B`·`Ctrl+I`·`Ctrl+U`, macOS에서는 `⌘E`·`⌘B`·`⌘I`·`⌘U`에 연결합니다. |
 | `relative_time.rs` | 현지 시각을 기준으로 상대 시간과 날짜를 표시합니다. |
 | `app_state.rs`, `app_state/{notes,errors,persistence}.rs` | `AppStore`는 `errors.rs`의 `StoreErrorKind`로 오류를 구분하고 `persistence.rs`에서 편집 저장·설정을 처리합니다. `NoteCatalog`는 전체 목록과 검색 결과를 분리하고 초기 로드 실패 시 환영 메모 생성을 보류합니다. |
 | `app_state/{pin,windows,placement,lifecycle}.rs` | `WindowRegistry`는 창별 `EffectivePinState`를 보관하고 `PinFailure`는 적용·복원·검증·저장·롤백 실패를 구분합니다. `placement.rs`·`lifecycle.rs`가 디스플레이 배치와 창 열기·복원·닫기를 처리합니다. |
 | `hub_view.rs`, `hub_view/{toolbar,settings,card,feedback}.rs` | 허브 창(`NoteHubView`)에서 메모 목록의 타이틀바·검색·필터, 설정 팝오버, 메모 카드, 오류·실행 취소 배너와 빈 상태를 표시합니다. `settings.rs`는 `시작 시 자동 실행` 스위치와 단축키 요약을 담당합니다. |
-| `sticky_view.rs`, `sticky_view/{editor,persistence,save}.rs` | 스티키 창의 편집기·미리보기 전환과 저장·닫기 수명 주기를 조율하고 `EditorSaveState`로 저장과 닫기를 구분합니다. |
+| `sticky_view.rs`, `sticky_view/{editor,persistence,save}.rs` | 스티키 창의 위지윅·원문 편집 전환과 저장·닫기 수명 주기를 조율하고 `EditorSaveState`로 저장과 닫기를 구분합니다. |
+| [sticky_view/wysiwyg.rs](../crates/app/src/sticky_view/wysiwyg.rs) | `WysiwygEditor`가 활성 블록에 입력기 하나를 재사용하고 나머지 블록은 서식을 적용해 표시합니다. 블록 이동과 체크박스 클릭을 처리합니다. |
+| [sticky_view/format_bar.rs](../crates/app/src/sticky_view/format_bar.rs) | 하단 서식 바에서 인라인 서식과 원문 전환을 편집기에 연결하고 글꼴 선택과 크기 변경을 공유 `AppStore`에 전달합니다. |
 | `sticky_view/color_popover.rs` | 색상 선택 팝오버에서 내장색·프리셋 선택, 프리셋 추가·수정·삭제와 실시간 미리보기를 처리합니다. |
 | `sticky_view/{header,status}.rs` | 타이틀바와 삭제 확인 팝오버를 렌더링하고 상태바에 체크리스트 진행률과 저장·작업 오류를 표시합니다. |
 
@@ -92,6 +98,10 @@ GPUI·Windows UI 회귀 방지 규칙은 [에이전트 작업 지침](../AGENTS.
 `delete_color_preset`이 오류 없이 끝나면 이미 삭제된 ID도 공유 목록에서 제거합니다. 해당 색상 필터가 선택되어 있으면 해제하고, 기본색으로 복원된 메모를 반영하기 위해 메모 목록을 다시 읽습니다.
 
 #### 편집과 창 수명 주기
+
+스티키 창은 위지윅 모드로 시작합니다. [editor.rs](../crates/app/src/sticky_view/editor.rs)의 `current_body`는 위지윅에서 편집한 경우에만 블록을 직렬화합니다. 편집 없이 모드를 오가면 원문 입력기의 내용을 그대로 사용해 목록 기호와 코드 펜스를 보존합니다.
+
+`toggle_preview`는 한글 IME 조합 중이거나 변경된 본문을 저장하지 못하면 현재 모드를 유지합니다. 원문 모드로 전환할 때는 최신 본문으로 원문 입력기를 갱신하고, 위지윅으로 돌아올 때는 원문을 다시 파싱해 블록을 구성합니다. 두 모드 모두 서식 버튼과 단축키는 `apply_inline_format`을 통해 활성 입력기의 텍스트와 선택 범위를 갱신합니다.
 
 스티키 창은 메모 제목에 맞춰 OS 창 제목을 `<메모 제목> - Sticky Memo`로 갱신합니다. 저장할 때는 스티키 창이 변경된 본문과 좌표를 `PendingEdit`에 담아 `AppStore`로 전달합니다. 이 단방향 계약에서 편집 상태는 뷰가 소유하고, 저장에 성공한 항목만 대기 상태에서 해제합니다. 닫기는 편집 저장이 성공한 뒤 마지막 좌표와 닫힘 상태를 기록하는 별도 단계입니다.
 
@@ -117,7 +127,7 @@ sequenceDiagram
 ```
 
 - **단일 진실 공급원(Single Source of Truth)**: SQLite DB가 영구 저장 정본이고, 런타임 메모리 캐시와 열린 창 레지스트리는 `Entity<AppStore>`가 단독 소유합니다.
-- **자동 저장**: 스티키 창은 본문 변경을 300ms, 창 이동·크기 변경을 250ms 디바운스 후 저장합니다. 미리보기 전환 시에는 변경된 본문만 즉시 저장합니다. 색상 변경은 즉시 저장합니다.
+- **자동 저장**: 스티키 창은 본문 변경을 300ms, 창 이동·크기 변경을 250ms 디바운스 후 저장합니다. 편집 모드를 전환할 때는 변경된 본문만 즉시 저장합니다. 체크박스를 클릭해 완료 상태를 바꿀 때도 본문을 즉시 저장합니다. 색상 변경은 즉시 저장합니다.
 - **상단 고정** 설정은 요청과 일치하는 상태를 확인한 뒤에만 변경값을 DB에 저장합니다. 불일치하면 확인한 실제 값을 표시합니다. 적용·복원·롤백 결과가 `EffectivePinState::Unverified`이면 마지막 확인값은 화면에만 사용하고, 다음 요청이 표시값과 같아도 OS에 다시 적용하고 검증합니다.
 - 스티키 창에서 **삭제**를 누르면 확인 팝오버를 엽니다. 삭제를 확인하거나 창을 닫을 때는 대기 중인 편집 내용을 먼저 저장합니다. 저장에 실패하면 요청한 작업을 중단하고 창과 편집 내용을 유지합니다.
 - 삭제 직후 메모 목록에서 **실행 취소**를 누르면 `AppStore::restore_last_deleted`가 마지막으로 삭제한 메모의 ID로 `NoteCatalog::restore`를 호출합니다. 복원에 성공하면 실행 취소 대상을 지우고 스티키 창을 다시 엽니다. 배너의 `닫기`를 누르면 복원 없이 실행 취소 대상을 지웁니다.
