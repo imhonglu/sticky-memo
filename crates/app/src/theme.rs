@@ -4,6 +4,7 @@ mod buttons;
 mod contrast;
 mod editor;
 pub(crate) mod fonts;
+mod oklch;
 mod palette;
 
 use gpui_kit::{
@@ -16,7 +17,11 @@ pub(crate) use buttons::{
 };
 pub(crate) use contrast::open_indicator_on_hub;
 pub(crate) use editor::{sticky_editor_style, sticky_markdown_style};
-pub(crate) use palette::{HubSurface, StickyThemeColors, color_label, hub_surface, sticky_theme};
+pub(crate) use oklch::{DerivedStickyTheme, derive_custom_sticky_theme};
+pub(crate) use palette::{
+    HubSurface, StickyThemeColors, color_label, hub_surface, resolve_color_label,
+    resolve_sticky_theme, sticky_theme,
+};
 
 /// 4px 격자와 2px 반 단위로 구성한 기본 간격입니다.
 pub(crate) mod space {

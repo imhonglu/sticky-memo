@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui_kit::{App, Context, EntityId, Window};
 
-use sticky_memo_domain::{MIN_STICKY_HEIGHT, MIN_STICKY_WIDTH, StickyColor, WindowBounds};
+use sticky_memo_domain::{MIN_STICKY_HEIGHT, MIN_STICKY_WIDTH, NoteColor, WindowBounds};
 
 use super::{
     StickyNoteView,
@@ -195,7 +195,7 @@ impl StickyNoteView {
     }
 
     /// 메모 색상을 저장하고 색상 선택기를 닫아도 되는지 반환합니다.
-    pub(super) fn set_color(&mut self, color: StickyColor, cx: &mut Context<'_, Self>) -> bool {
+    pub(super) fn set_color(&mut self, color: NoteColor, cx: &mut Context<'_, Self>) -> bool {
         let saved = self
             .store
             .update(cx, |store, cx| store.update_color(self.note_id, color, cx));

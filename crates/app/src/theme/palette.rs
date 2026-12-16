@@ -2,7 +2,7 @@
 
 use gpui_kit::{Hsla, hsla, rgb};
 
-use sticky_memo_domain::StickyColor;
+use sticky_memo_domain::{CustomColorPreset, NoteColor, StickyColor};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct DangerColors {
@@ -131,14 +131,39 @@ impl StickyThemeColors {
 
 /// 메모의 각 요소에 사용할 색상을 알파 채널이 없는 `0xRRGGBB` 값으로 정의합니다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct StickyPalette {
-    background: u32,
-    header: u32,
-    surface_subtle: u32,
-    border: u32,
-    text: u32,
-    muted_text: u32,
-    swatch: u32,
+pub(super) struct StickyPalette {
+    pub(super) background: u32,
+    pub(super) header: u32,
+    pub(super) surface_subtle: u32,
+    pub(super) border: u32,
+    pub(super) text: u32,
+    pub(super) muted_text: u32,
+    pub(super) swatch: u32,
+}
+
+/// 프리셋을 찾을 수 없으면 기본 종이의 이름을 표시합니다.
+pub(crate) fn resolve_color_label(color: NoteColor, presets: &[CustomColorPreset]) -> &str {
+    match color {
+        NoteColor::BuiltIn(color) => color_label(color),
+        NoteColor::Custom(id) => presets
+            .iter()
+            .find(|p| p.id == id)
+            .map_or_else(|| color_label(StickyColor::Yellow), |p| p.name.as_str()),
+    }
+}
+
+/// 사용자 색상은 배경에서 테마를 파생하고 누락된 프리셋에는 기본 종이를 사용합니다.
+pub(crate) fn resolve_sticky_theme(
+    color: NoteColor,
+    presets: &[CustomColorPreset],
+) -> StickyThemeColors {
+    match color {
+        NoteColor::BuiltIn(color) => sticky_theme(color),
+        NoteColor::Custom(id) => presets.iter().find(|p| p.id == id).map_or_else(
+            || sticky_theme(StickyColor::Yellow),
+            |p| super::oklch::derive_custom_sticky_theme(p.background_rgb).theme,
+        ),
+    }
 }
 
 /// 화면에 표시할 한국어 색상 이름을 반환합니다.
@@ -225,7 +250,10 @@ pub(crate) fn sticky_theme(color: StickyColor) -> StickyThemeColors {
     sticky_theme_from_palette(palette(color), false)
 }
 
-fn sticky_theme_from_palette(palette: StickyPalette, is_dark: bool) -> StickyThemeColors {
+pub(super) fn sticky_theme_from_palette(
+    palette: StickyPalette,
+    is_dark: bool,
+) -> StickyThemeColors {
     let text = palette_color(palette.text);
     let muted_text = palette_color(palette.muted_text);
     let (overlay, hover, active, tint) = if is_dark {
@@ -284,6 +312,30 @@ pub(super) fn test_paper_themes() -> impl Iterator<Item = (&'static str, StickyT
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_builtin_custom_and_missing_paper_colors() -> anyhow::Result<()> {
+        let preset = CustomColorPreset::new("밤", 0x2B_2B_2E, 0, time::OffsetDateTime::UNIX_EPOCH)?;
+        let color = NoteColor::Custom(preset.id);
+        let presets = &[preset];
+        let mint = NoteColor::BuiltIn(StickyColor::Mint);
+        assert_eq!(resolve_color_label(mint, presets), "세이지");
+        assert_eq!(
+            resolve_sticky_theme(mint, presets),
+            sticky_theme(StickyColor::Mint)
+        );
+        assert_eq!(resolve_color_label(color, presets), "밤");
+        assert_eq!(
+            resolve_sticky_theme(color, presets).background,
+            palette_color(0x2B_2B_2E)
+        );
+        assert_eq!(resolve_color_label(color, &[]), "크림");
+        assert_eq!(
+            resolve_sticky_theme(color, &[]),
+            sticky_theme(StickyColor::Yellow)
+        );
+        Ok(())
+    }
 
     #[test]
     fn colors_have_korean_labels() {

@@ -16,9 +16,11 @@ use std::{
 use gpui_kit::Context;
 use time::{OffsetDateTime, UtcOffset};
 
-use sticky_memo_domain::{AppSettings, Note, NoteFilter, NoteId, StickyColor};
+use sticky_memo_domain::{AppSettings, CustomColorPreset, Note, NoteColor, NoteFilter, NoteId};
 use sticky_memo_platform::{AutoStart, DesktopBridge, OsAutoStart};
-use sticky_memo_storage::{SettingsRepository, SqliteNoteRepository, StorageMode};
+use sticky_memo_storage::{
+    ColorPresetRepository, SettingsRepository, SqliteNoteRepository, StorageMode,
+};
 
 use self::{
     errors::{StoreError, StoreErrorKind},
@@ -31,6 +33,7 @@ pub(crate) use errors::{CATALOG_LOAD_ERROR, COLOR_SAVE_ERROR, SAVE_ERROR};
 /// 메모와 창의 상태를 조율하고 작업별 오류를 관리합니다.
 pub(crate) struct AppStore {
     catalog: NoteCatalog<SqliteNoteRepository>,
+    color_presets: Vec<CustomColorPreset>,
     settings: AppSettings,
     windows: WindowRegistry,
     auto_start: OsAutoStart,
@@ -54,7 +57,7 @@ impl fmt::Debug for AppStore {
 }
 
 impl AppStore {
-    /// 메모와 본문·자동 실행 설정을 불러오고 조회에 실패한 항목에는 기본값을 사용합니다.
+    /// 메모와 사용자 색상, 본문·자동 실행 설정을 불러오고 조회에 실패한 항목에는 기본값을 사용합니다.
     pub(crate) fn new(
         repo: SqliteNoteRepository,
         storage_mode: StorageMode,
@@ -67,6 +70,7 @@ impl AppStore {
         let enabled = auto_start.is_enabled();
         let mut store = Self {
             catalog,
+            color_presets: Vec::new(),
             settings: AppSettings::default(),
             windows: WindowRegistry::default(),
             auto_start,
@@ -98,6 +102,16 @@ impl AppStore {
                 );
             }
         }
+        match store.catalog.repo().list_color_presets() {
+            Ok(presets) => store.color_presets = presets,
+            Err(error) => {
+                store.set_error(
+                    StoreErrorKind::ColorPresets,
+                    error,
+                    "사용자 색상을 불러오지 못했습니다.",
+                );
+            }
+        }
         if store.is_load_failed() {
             store.show_error(StoreErrorKind::CatalogLoad, CATALOG_LOAD_ERROR);
         }
@@ -107,6 +121,11 @@ impl AppStore {
     /// 모든 메모에 적용할 본문 설정을 반환합니다.
     pub(crate) fn settings(&self) -> &AppSettings {
         &self.settings
+    }
+
+    /// 화면에 표시할 순서로 사용자 색상을 반환합니다.
+    pub(crate) fn color_presets(&self) -> &[CustomColorPreset] {
+        &self.color_presets
     }
 
     /// 상대 날짜 표시에 사용할 현지 시각을 반환합니다.
@@ -181,7 +200,7 @@ impl AppStore {
     /// 색상 조건을 변경하고 허브 목록을 갱신합니다.
     pub(crate) fn set_color_filter(
         &mut self,
-        color: Option<StickyColor>,
+        color: Option<NoteColor>,
         cx: &mut Context<'_, Self>,
     ) {
         let result = self.catalog.set_filter(|filter| filter.color = color);

@@ -8,14 +8,14 @@ use gpui_kit::component::{
 use gpui_kit::{Div, SharedString, assets::IconName, div, prelude::*, px};
 use time::OffsetDateTime;
 
-use sticky_memo_domain::Note;
+use sticky_memo_domain::{CustomColorPreset, Note};
 
 use super::{NoteHubView, badge_pill, text_box};
 use crate::{
     relative_time::format_relative_time,
     theme::{
         self, HubSurface, hub_danger_button, layout, open_indicator_on_hub, radius, space,
-        sticky_theme, typography,
+        typography,
     },
 };
 
@@ -72,16 +72,21 @@ impl NoteHubView {
     }
 
     /// 메모 요약과 창 상태를 목록 카드로 표시합니다.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "카드에 필요한 표시 값만 전달해 AppStore에 직접 의존하지 않습니다."
+    )]
     pub(super) fn card(
         note: &Note,
         opened: bool,
         pinned: bool,
         now: OffsetDateTime,
         body_font_family: Option<&str>,
+        color_presets: &[CustomColorPreset],
         hub: &HubSurface,
         cx: &Context<'_, Self>,
     ) -> impl IntoElement + use<> {
-        let sticky = sticky_theme(note.color);
+        let sticky = theme::resolve_sticky_theme(note.color, color_presets);
         let id = note.id;
         let stats = note.checklist_stats();
         let preview = note.preview();

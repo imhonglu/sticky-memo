@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Context};
 use time::OffsetDateTime;
 
-use sticky_memo_domain::{Note, NoteId, NotePatch, StickyColor, WindowBounds};
+use sticky_memo_domain::{Note, NoteColor, NoteId, NotePatch, StickyColor, WindowBounds};
 use sticky_memo_platform::PlatformEvent;
 
 use super::{
@@ -28,7 +28,11 @@ fn select_restored_notes(notes: &[Note]) -> Vec<NoteId> {
 
 impl AppStore {
     /// 열린 메모 창과 생성 중인 메모 창의 수에 따라 위치를 조정해 새 메모를 엽니다.
-    pub(crate) fn create_and_open_note(&mut self, color: StickyColor, cx: &mut Context<'_, Self>) {
+    pub(crate) fn create_and_open_note(
+        &mut self,
+        color: impl Into<NoteColor>,
+        cx: &mut Context<'_, Self>,
+    ) {
         let mut note = Note::new("", color, OffsetDateTime::now_utc());
         let position = placement::next_position(self.windows.sticky_count_including_opening());
         note.bounds.x = Some(position);

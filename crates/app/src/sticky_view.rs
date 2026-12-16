@@ -26,7 +26,7 @@ use self::{save::EditorSaveState, status::ActionError};
 use crate::{
     app_state::AppStore,
     shortcuts::{NewStickyNote, ShowNoteList, ToggleAlwaysOnTop, TogglePreview},
-    theme::{self, layout, sticky_editor_style, sticky_theme, typography},
+    theme::{self, layout, sticky_editor_style, typography},
 };
 
 fn sticky_window_title(title: &str) -> String {
@@ -121,7 +121,7 @@ impl Render for StickyNoteView {
             window.set_window_title(&title);
             self.last_window_title = title;
         }
-        let theme = sticky_theme(note.color);
+        let theme = theme::resolve_sticky_theme(note.color, store.color_presets());
         let stats = note.checklist_stats();
         let header = self.header(&theme, note.color, store.effective_pinned(note), cx);
         let settings = self.store.read(cx).settings().clone();
