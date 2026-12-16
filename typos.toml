@@ -1,10 +1,18 @@
 # Rust·Markdown·TOML 문서의 영문 오타를 자동 검사합니다.
-# 잠금 파일·빌드 산출물·바이너리 아이콘 자산은 검사 대상에서 제외합니다.
+# 잠금 파일·빌드 산출물·외부 동기화 스킬·바이너리 아이콘 자산은 검사 대상에서 제외합니다.
 #
 # 참고: https://github.com/crate-ci/typos/blob/master/docs/reference.md
 
 [files]
-extend-exclude = ["Cargo.lock", "mise.lock", "target/", "*.ico"]
+extend-exclude = [
+  "Cargo.lock",
+  "mise.lock",
+  "skills-lock.json",
+  ".agents/skills/",
+  ".claude/skills/",
+  "target/",
+  "*.ico",
+]
 
 [default.extend-identifiers]
 # Windows API, GPUI, SQLite에서 사용하는 약어를 허용합니다.
