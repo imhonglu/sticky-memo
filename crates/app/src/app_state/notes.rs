@@ -39,6 +39,11 @@ impl<R: NoteRepository> NoteCatalog<R> {
         catalog
     }
 
+    /// 메모와 같은 저장소에서 앱 설정을 읽고 쓸 수 있도록 합니다.
+    pub(super) fn repo(&self) -> &R {
+        &self.repo
+    }
+
     /// 전체 목록을 다시 불러와야 하는지 확인합니다.
     pub(super) fn is_load_failed(&self) -> bool {
         self.load_state == CatalogLoadState::LoadFailed
