@@ -1,8 +1,10 @@
-//! 메모 관리와 앱 설정에 관한 저장소 계약을 정의합니다.
+//! 메모와 사용자 지정 색상 프리셋, 앱 설정에 관한 저장소 계약을 정의합니다.
 
 use time::OffsetDateTime;
 
-use sticky_memo_domain::{AppSettings, Note, NoteFilter, NoteId, NotePatch};
+use sticky_memo_domain::{
+    AppSettings, ColorPresetId, CustomColorPreset, Note, NoteFilter, NoteId, NotePatch,
+};
 
 use crate::error::StorageError;
 
@@ -107,6 +109,79 @@ pub trait NoteRepository {
     ///
     /// 메모가 없으면 [`StorageError::NoteNotFound`], 삭제에 실패하면 [`StorageError::Sqlite`]를 반환합니다.
     fn purge(&self, id: NoteId) -> Result<(), StorageError>;
+}
+
+/// 모든 메모에서 공유하는 사용자 지정 색상 프리셋의 조회, 저장, 삭제를 정의합니다.
+pub trait ColorPresetRepository {
+    /// 프리셋을 표시 순서, 생성 시각, ID 순으로 각각 오름차순 정렬해 반환합니다.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use sticky_memo_storage::{ColorPresetRepository, SqliteNoteRepository, StorageError};
+    ///
+    /// let repo = SqliteNoteRepository::open_in_memory()?;
+    /// assert!(repo.list_color_presets()?.is_empty());
+    /// # Ok::<(), StorageError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// ID, 이름 또는 배경색이 유효하지 않으면 [`StorageError::Domain`], 생성 시각을 해석하지
+    /// 못하면 [`StorageError::InvalidTimestamp`], 조회나 열 읽기에 실패하면 [`StorageError::Sqlite`]를 반환합니다.
+    fn list_color_presets(&self) -> Result<Vec<CustomColorPreset>, StorageError>;
+
+    /// 이름의 앞뒤 공백을 제거한 뒤 프리셋을 저장하고 같은 ID가 있으면 교체합니다.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use sticky_memo_domain::CustomColorPreset;
+    /// use sticky_memo_storage::{ColorPresetRepository, SqliteNoteRepository};
+    /// use time::OffsetDateTime;
+    ///
+    /// let repo = SqliteNoteRepository::open_in_memory()?;
+    /// let mut preset = CustomColorPreset::new("바다", 0x12_34_AB, 0, OffsetDateTime::UNIX_EPOCH)?;
+    /// repo.upsert_color_preset(&preset)?;
+    /// preset.name = "깊은 바다".into();
+    /// repo.upsert_color_preset(&preset)?;
+    /// assert_eq!(repo.list_color_presets()?, [preset]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// 이름이 유효하지 않거나 배경색이 24비트 범위를 벗어나면 [`StorageError::Domain`],
+    /// 생성 시각을 변환하지 못하면 [`StorageError::InvalidTimestamp`],
+    /// 저장에 실패하면 [`StorageError::Sqlite`]를 반환합니다.
+    fn upsert_color_preset(&self, preset: &CustomColorPreset) -> Result<(), StorageError>;
+
+    /// 휴지통을 포함해 해당 ID를 쓰는 메모를 기본 크림색(`yellow`)으로 바꾸고 프리셋을 삭제합니다.
+    ///
+    /// 두 변경은 한 트랜잭션으로 처리하며, 프리셋을 삭제하면 `true`, 이미 없으면 `false`를 반환합니다.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use sticky_memo_domain::{CustomColorPreset, Note, StickyColor};
+    /// use sticky_memo_storage::{ColorPresetRepository, NoteRepository, SqliteNoteRepository};
+    /// use time::OffsetDateTime;
+    ///
+    /// let repo = SqliteNoteRepository::open_in_memory()?;
+    /// let now = OffsetDateTime::UNIX_EPOCH;
+    /// let preset = CustomColorPreset::new("바다", 0x12_34_AB, 0, now)?;
+    /// repo.upsert_color_preset(&preset)?;
+    /// let note = repo.create(&Note::new("여행 일정", preset.id, now))?;
+    /// assert!(repo.delete_color_preset(preset.id)?);
+    /// assert!(repo.get(note.id)?.is_some_and(|saved| saved.color == StickyColor::Yellow));
+    /// assert!(!repo.delete_color_preset(preset.id)?);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// 메모 색상 변경, 프리셋 삭제 또는 트랜잭션 처리에 실패하면 [`StorageError::Sqlite`]를 반환합니다.
+    fn delete_color_preset(&self, id: ColorPresetId) -> Result<bool, StorageError>;
 }
 
 /// 모든 메모에서 공유하는 [`AppSettings`]의 조회와 저장을 정의합니다.

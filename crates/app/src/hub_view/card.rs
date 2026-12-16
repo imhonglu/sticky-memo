@@ -15,7 +15,7 @@ use crate::{
     relative_time::format_relative_time,
     theme::{
         self, HubSurface, hub_danger_button, layout, open_indicator_on_hub, radius, space,
-        sticky_theme, typography,
+        typography,
     },
 };
 
@@ -73,15 +73,17 @@ impl NoteHubView {
 
     /// 메모 요약과 창 상태를 목록 카드로 표시합니다.
     pub(super) fn card(
+        &self,
         note: &Note,
-        opened: bool,
-        pinned: bool,
         now: OffsetDateTime,
-        body_font_family: Option<&str>,
         hub: &HubSurface,
         cx: &Context<'_, Self>,
     ) -> impl IntoElement + use<> {
-        let sticky = sticky_theme(note.color);
+        let store = self.store.read(cx);
+        let opened = store.is_window_open(note.id);
+        let pinned = store.effective_pinned(note);
+        let body_font_family = store.settings().body_font_family.as_deref();
+        let sticky = theme::resolve_sticky_theme(note.color, store.color_presets());
         let id = note.id;
         let stats = note.checklist_stats();
         let preview = note.preview();

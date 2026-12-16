@@ -7,7 +7,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{Div, Window, assets::IconName, div, prelude::*, px};
 
-use sticky_memo_domain::{ChecklistStats, StickyColor};
+use sticky_memo_domain::{ChecklistStats, NoteColor};
 
 use super::StickyNoteView;
 use crate::app_state::{COLOR_SAVE_ERROR, SAVE_ERROR};
@@ -23,7 +23,7 @@ pub(super) enum ActionError {
         enabled: bool,
         message: &'static str,
     },
-    Color(StickyColor),
+    Color(NoteColor),
     Task(TaskToggleEvent),
 }
 

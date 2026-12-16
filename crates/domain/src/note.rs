@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::color::StickyColor;
+use crate::color_preset::NoteColor;
 use crate::markdown::{self, ChecklistStats};
 use crate::note_id::NoteId;
 use crate::window::WindowBounds;
@@ -17,8 +17,8 @@ pub struct Note {
     pub id: NoteId,
     /// [`Self::title`]과 [`Self::preview`]의 원본인 마크다운 본문을 보관합니다.
     pub body: String,
-    /// 메모에 선택한 색상을 [`StickyColor`] 식별자로 보관합니다.
-    pub color: StickyColor,
+    /// 메모에 선택한 내장 색상이나 사용자 지정 프리셋 식별자를 보관합니다.
+    pub color: NoteColor,
     /// 스티키 창을 다른 창보다 항상 위에 표시할지 지정합니다.
     pub always_on_top: bool,
     /// 메모의 삭제 여부와 별개로 스티키 창의 열림 상태를 기록합니다.
@@ -58,7 +58,7 @@ impl Note {
     /// assert!(note.can_edit() && note.can_soft_delete());
     /// assert!(!note.can_restore());
     /// ```
-    pub fn new(body: impl Into<String>, color: StickyColor, now: OffsetDateTime) -> Self {
+    pub fn new(body: impl Into<String>, color: impl Into<NoteColor>, now: OffsetDateTime) -> Self {
         Self::with_id(NoteId::new(), body, color, now)
     }
 
@@ -66,13 +66,13 @@ impl Note {
     pub fn with_id(
         id: NoteId,
         body: impl Into<String>,
-        color: StickyColor,
+        color: impl Into<NoteColor>,
         now: OffsetDateTime,
     ) -> Self {
         Self {
             id,
             body: body.into(),
-            color,
+            color: color.into(),
             always_on_top: false,
             is_open: true,
             bounds: WindowBounds::default(),
@@ -135,7 +135,7 @@ pub struct NoteFilter {
     /// `true`이면 [`Note::is_open`]이 참인 메모로 결과를 제한합니다.
     pub only_open: bool,
     /// 지정한 색상의 메모만 조회하며 `None`이면 모든 색상을 허용합니다.
-    pub color: Option<StickyColor>,
+    pub color: Option<NoteColor>,
 }
 
 /// [`Note`]에서 변경할 필드만 지정하며 `None`인 필드는 기존 값을 유지합니다.
@@ -143,8 +143,8 @@ pub struct NoteFilter {
 pub struct NotePatch {
     /// 마크다운 본문 전체를 교체하며 빈 문자열을 지정하면 내용을 지웁니다.
     pub body: Option<String>,
-    /// 기존 색상을 대체할 [`StickyColor`]를 지정합니다.
-    pub color: Option<StickyColor>,
+    /// 기존 색상을 대체할 내장 색상이나 사용자 지정 프리셋을 지정합니다.
+    pub color: Option<NoteColor>,
     /// `Some(false)`를 지정하면 항상 위에 표시를 해제합니다.
     pub always_on_top: Option<bool>,
     /// `Some(false)`를 지정하면 메모를 휴지통으로 이동하지 않고 창만 닫습니다.
@@ -155,7 +155,21 @@ pub struct NotePatch {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt;
+
     use super::*;
+    use crate::{ColorPresetId, StickyColor};
+
+    #[test]
+    fn custom_note_color_serializes_as_preset_reference() {
+        let id = ColorPresetId::new();
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let note = Note::new("본문", id, now);
+        assert_eq!(note.color, NoteColor::Custom(id));
+        assert_eq!(note, Note::with_id(note.id, "본문", note.color, now));
+        let serialized = fmt::from_fn(|f| note.color.serialize(f)).to_string();
+        assert_eq!(serialized, format!("custom:{id}"));
+    }
 
     #[test]
     fn empty_note_ignores_whitespace_and_line_breaks() {

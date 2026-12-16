@@ -1,5 +1,6 @@
 //! 메모 창의 편집기와 미리보기, 저장 타이머를 조율합니다.
 
+mod color_popover;
 mod editor;
 mod header;
 mod persistence;
@@ -26,7 +27,7 @@ use self::{save::EditorSaveState, status::ActionError};
 use crate::{
     app_state::AppStore,
     shortcuts::{NewStickyNote, ShowNoteList, ToggleAlwaysOnTop, TogglePreview},
-    theme::{self, layout, sticky_editor_style, sticky_theme, typography},
+    theme::{self, layout, sticky_editor_style, typography},
 };
 
 fn sticky_window_title(title: &str) -> String {
@@ -39,6 +40,7 @@ pub(crate) struct StickyNoteView {
     note_id: NoteId,
     last_window_title: String,
     editor: Entity<TextareaState>,
+    color_editor: color_popover::ColorEditorState,
     focus: FocusHandle,
     preview_body: Option<SharedString>,
     save_state: EditorSaveState,
@@ -72,6 +74,7 @@ impl StickyNoteView {
         let title = sticky_window_title(&note_title);
         window.set_window_title(&title);
         let (editor, edits) = Self::new_editor(&store, note_id, window, cx);
+        let color_editor = color_popover::ColorEditorState::new(window, cx);
         let changes = cx.observe(&store, |_, _, cx| cx.notify());
         let appearance = window.observe_window_appearance(theme::sync_system_appearance_if_changed);
         let moved = cx.observe_window_bounds(window, Self::schedule_bounds_save);
@@ -87,6 +90,7 @@ impl StickyNoteView {
             note_id,
             last_window_title: title,
             editor,
+            color_editor,
             focus: cx.focus_handle(),
             preview_body: None,
             save_state: EditorSaveState::default(),
@@ -121,7 +125,7 @@ impl Render for StickyNoteView {
             window.set_window_title(&title);
             self.last_window_title = title;
         }
-        let theme = sticky_theme(note.color);
+        let theme = theme::resolve_sticky_theme(note.color, store.color_presets());
         let stats = note.checklist_stats();
         let header = self.header(&theme, note.color, store.effective_pinned(note), cx);
         let settings = self.store.read(cx).settings().clone();

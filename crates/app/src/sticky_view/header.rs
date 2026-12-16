@@ -1,99 +1,24 @@
-//! 메모 창의 단일 타이틀바와 색상 선택기를 구성합니다.
+//! 메모 창의 단일 타이틀바와 삭제 확인 팝오버를 구성합니다.
 
 use gpui_kit::component::{
-    Icon, Selectable as _, Sizable as _, TitleBar,
+    Selectable as _, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
     popover::Popover,
-    tooltip::Tooltip,
 };
-use gpui_kit::{Anchor, AnyElement, App, assets::IconName, div, prelude::*, px, transparent_black};
+use gpui_kit::{Anchor, AnyElement, App, assets::IconName, div, prelude::*, px};
 
-use sticky_memo_domain::StickyColor;
+use sticky_memo_domain::NoteColor;
 
 use super::StickyNoteView;
 use crate::{
     shortcuts::LocalShortcut,
     theme::{
-        self, StickyThemeColors, layout, radius, space, sticky_danger_button,
-        sticky_error_action_button, sticky_icon_button, sticky_theme, typography,
+        StickyThemeColors, layout, radius, space, sticky_danger_button, sticky_error_action_button,
+        sticky_icon_button, typography,
     },
 };
 
 impl StickyNoteView {
-    fn picker(selected: StickyColor, theme: &StickyThemeColors, cx: &Context<'_, Self>) -> Popover {
-        let trigger = Button::new("color")
-            .small()
-            .rounded(px(radius::CONTROL))
-            .custom(sticky_icon_button(theme, false, cx))
-            .compact()
-            .w_6()
-            .p_0()
-            .tooltip("메모 색상")
-            .child(
-                div()
-                    .size(px(layout::SWATCH_COMPACT))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(theme.muted_text)
-                    .bg(theme.swatch),
-            );
-        let view = cx.weak_entity();
-        let ring = theme.text;
-        let hover_ring = theme.muted_text.opacity(layout::SWATCH_HOVER_RING_OPACITY);
-        Popover::new("color-popover")
-            .anchor(Anchor::TopRight)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.background)
-            .rounded(px(radius::CARD))
-            .p(px(layout::POPOVER_COMPACT_PADDING))
-            .trigger(trigger)
-            .content(move |_, _, cx| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(space::XS))
-                    .children(StickyColor::ALL.map(|color| {
-                        let view = view.clone();
-                        let option = sticky_theme(color);
-                        let checked = color == selected;
-                        let swatch = div()
-                            .size(px(layout::SWATCH_POPOVER))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(option.border)
-                            .bg(option.swatch)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(option.text)
-                            .when(checked, |dot| {
-                                dot.child(Icon::new(IconName::Check).xsmall())
-                            });
-                        div()
-                            .id(color.as_str())
-                            .flex_shrink_0()
-                            .p(px(layout::SWATCH_RING_GAP))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(if checked { ring } else { transparent_black() })
-                            .when(!checked, |ring| ring.hover(|s| s.border_color(hover_ring)))
-                            .cursor_pointer()
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(theme::color_label(color)).build(window, cx)
-                            })
-                            .child(swatch)
-                            .on_click(cx.listener(move |state, _, window, cx| {
-                                if let Ok(true) =
-                                    view.update(cx, |view, cx| view.set_color(color, cx))
-                                {
-                                    state.dismiss(window, cx);
-                                }
-                            }))
-                    }))
-            })
-    }
-
     fn delete_button(&self, theme: &StickyThemeColors, cx: &Context<'_, Self>) -> AnyElement {
         let trigger = Button::new("delete")
             .small()
@@ -172,7 +97,7 @@ impl StickyNoteView {
     pub(super) fn header(
         &self,
         theme: &StickyThemeColors,
-        color: StickyColor,
+        color: NoteColor,
         pinned: bool,
         cx: &Context<'_, Self>,
     ) -> TitleBar {
@@ -214,7 +139,7 @@ impl StickyNoteView {
             .gap(px(space::XS))
             .pr(px(space::MD))
             .occlude()
-            .child(Self::picker(color, theme, cx))
+            .child(self.color_popover(color, theme, cx))
             .child(pin)
             .child(
                 button("note-list", false)

@@ -1,8 +1,10 @@
+//! 기존 메모와 검색 색인을 유지하면서 저장소 스키마를 순서대로 갱신합니다.
+
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::StorageError;
 
-const CURRENT_SCHEMA_VERSION: i64 = 2;
+const CURRENT_SCHEMA_VERSION: i64 = 3;
 
 /// 지원하는 스키마 버전까지 마이그레이션합니다.
 ///
@@ -13,11 +15,14 @@ pub(crate) fn run_migrations(conn: &mut Connection) -> Result<(), StorageError> 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_one(None, "user_version")?;
     match version {
-        0 | 1 => {
+        0..=2 => {
             if version == 0 {
                 tx.execute_batch(V1)?;
             }
-            tx.execute_batch(V2)?;
+            if version < 2 {
+                tx.execute_batch(V2)?;
+            }
+            tx.execute_batch(V3)?;
             tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         }
         CURRENT_SCHEMA_VERSION => {}
@@ -73,15 +78,28 @@ CREATE TABLE IF NOT EXISTS app_settings (
 );
 ";
 
+const V3: &str = "
+CREATE TABLE IF NOT EXISTS color_presets (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    background_rgb INTEGER NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_color_presets_order
+    ON color_presets (sort_order ASC, created_at ASC);
+";
+
 #[cfg(test)]
 mod tests {
     use time::OffsetDateTime;
 
-    use sticky_memo_domain::{AppSettings, BodyFontSize, Note, StickyColor};
+    use sticky_memo_domain::{AppSettings, BodyFontSize, CustomColorPreset, Note, StickyColor};
 
     use super::*;
     use crate::{
-        NoteRepository, SettingsRepository, SqliteNoteRepository, test_temp_dir::TestTempDir,
+        ColorPresetRepository, NoteRepository, SettingsRepository, SqliteNoteRepository,
+        test_temp_dir::TestTempDir,
     };
 
     #[test]
@@ -114,11 +132,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn v1_upgrade_preserves_notes_and_fts_and_supports_settings() -> Result<(), StorageError> {
-        let dir = TestTempDir::new();
-        let path = dir.path().join("v1.sqlite");
-        let mut conn = Connection::open(&path)?;
+    fn create_v1_with_note(conn: &Connection) -> Result<Note, StorageError> {
         conn.execute_batch(V1)?;
         conn.pragma_update(None, "user_version", 1)?;
         let note = Note::new(
@@ -132,13 +146,17 @@ mod tests {
             rusqlite::params![
                 note.id.to_string(),
                 note.body,
-                note.color.as_str(),
+                note.color.to_storage_string(),
                 "1970-01-01T00:00:00Z"
             ],
         )?;
 
-        run_migrations(&mut conn)?;
-        assert_eq!(conn.pragma_query_one::<i64>(None, "user_version")?, 2);
+        Ok(note)
+    }
+
+    fn migrate_and_check_index(conn: &mut Connection, note: &Note) -> Result<(), StorageError> {
+        run_migrations(conn)?;
+        assert_eq!(conn.pragma_query_one::<i64>(None, "user_version")?, 3);
         let indexed_id: String = conn.query_row(
             "SELECT notes.id FROM notes JOIN notes_fts ON notes.rowid = notes_fts.rowid
              WHERE notes_fts MATCH '회의록'",
@@ -146,6 +164,16 @@ mod tests {
             |row| row.get(0),
         )?;
         assert_eq!(indexed_id, note.id.to_string());
+        Ok(())
+    }
+
+    #[test]
+    fn v1_upgrade_preserves_notes_and_fts_and_supports_settings() -> Result<(), StorageError> {
+        let dir = TestTempDir::new();
+        let path = dir.path().join("v1.sqlite");
+        let mut conn = Connection::open(&path)?;
+        let note = create_v1_with_note(&conn)?;
+        migrate_and_check_index(&mut conn, &note)?;
         drop(conn);
 
         let repo = SqliteNoteRepository::open(&path)?;
@@ -154,6 +182,39 @@ mod tests {
         let settings = AppSettings::default().with_body_font_size(BodyFontSize::Large);
         repo.save_settings(&settings)?;
         assert_eq!(repo.load_settings()?, settings);
+        Ok(())
+    }
+
+    #[test]
+    fn v2_upgrade_preserves_data_and_supports_presets() -> Result<(), StorageError> {
+        let dir = TestTempDir::new();
+        let path = dir.path().join("v2.sqlite");
+        let mut conn = Connection::open(&path)?;
+        let note = create_v1_with_note(&conn)?;
+        conn.execute_batch(V2)?;
+        conn.pragma_update(None, "user_version", 2)?;
+        conn.execute(
+            "INSERT INTO app_settings(key, value) VALUES
+             ('font.body_family', '맑은 고딕'), ('font.body_size', '18')",
+            [],
+        )?;
+        migrate_and_check_index(&mut conn, &note)?;
+        drop(conn);
+
+        let repo = SqliteNoteRepository::open(&path)?;
+        assert_eq!(repo.get(note.id)?, Some(note));
+        let settings = AppSettings::default()
+            .with_body_font_family(Some("맑은 고딕"))
+            .with_body_font_size(BodyFontSize::ExtraLarge);
+        assert_eq!(repo.load_settings()?, settings);
+        let preset =
+            CustomColorPreset::new("바다", 0x12_34_AB, 1, OffsetDateTime::UNIX_EPOCH).unwrap();
+        repo.upsert_color_preset(&preset)?;
+        drop(repo);
+        assert_eq!(
+            SqliteNoteRepository::open(&path)?.list_color_presets()?,
+            [preset]
+        );
         Ok(())
     }
 

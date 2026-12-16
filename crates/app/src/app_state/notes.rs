@@ -365,7 +365,7 @@ mod tests {
         assert!(catalog.seed_welcome()?);
         catalog.set_filter(|filter| {
             filter.search = "회의록".into();
-            filter.color = Some(StickyColor::Mint);
+            filter.color = Some(StickyColor::Mint.into());
         })?;
         assert_eq!(catalog.notes(), []);
         catalog.repo.queries.borrow_mut().clear();
@@ -408,7 +408,7 @@ mod tests {
         );
 
         catalog.repo.fail_load.set(false);
-        catalog.set_filter(|filter| filter.color = Some(StickyColor::Mint))?;
+        catalog.set_filter(|filter| filter.color = Some(StickyColor::Mint.into()))?;
         assert!(!catalog.is_load_failed());
         assert_eq!(catalog.all().len(), 2);
         assert_eq!(catalog.notes(), std::slice::from_ref(&hit));
@@ -580,7 +580,7 @@ mod tests {
         let mut closed = Note::new("회의록 정리", StickyColor::Mint, OffsetDateTime::now_utc());
         closed.is_open = false;
         catalog.create(&closed)?;
-        catalog.set_filter(|filter| filter.color = Some(StickyColor::Mint))?;
+        catalog.set_filter(|filter| filter.color = Some(StickyColor::Mint.into()))?;
         for query in ["회의", "회의록"] {
             catalog.set_filter(|filter| filter.search = query.into())?;
             assert_eq!(catalog.notes(), std::slice::from_ref(&closed));

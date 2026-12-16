@@ -144,20 +144,11 @@ impl Render for NoteHubView {
             .gap(px(layout::HUB_CARD_GAP))
             .overflow_y_scroll();
         for note in store.notes() {
-            let pinned = store.effective_pinned(note);
-            if self.pinned_only && !pinned {
+            if self.pinned_only && !store.effective_pinned(note) {
                 continue;
             }
             visible += 1;
-            list = list.child(Self::card(
-                note,
-                store.is_window_open(note.id),
-                pinned,
-                now,
-                store.settings().body_font_family.as_deref(),
-                &hub,
-                cx,
-            ));
+            list = list.child(self.card(note, now, &hub, cx));
         }
         let empty = EmptyState::for_list(visible, store.total(), filtered, load_failed);
         let banner = banner_error(

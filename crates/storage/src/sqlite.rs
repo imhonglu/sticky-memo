@@ -1,4 +1,4 @@
-//! `SQLite` 연결과 트랜잭션을 관리하고 메모와 앱 설정 저장소를 구현합니다.
+//! `SQLite` 연결과 트랜잭션을 관리하고 메모, 색상 프리셋, 앱 설정 저장소를 구현합니다.
 
 mod row;
 mod search;
@@ -9,20 +9,22 @@ use rusqlite::{Connection, Row, Transaction, TransactionBehavior, params};
 use time::OffsetDateTime;
 
 use sticky_memo_domain::{
-    AppSettings, Note, NoteFilter, NoteId, NotePatch, StickyColor, WindowBounds,
+    AppSettings, ColorPresetId, CustomColorPreset, DomainError, Note, NoteColor, NoteFilter,
+    NoteId, NotePatch, WindowBounds,
 };
 
-use self::row::{format_timestamp, read_note};
+use self::row::{checked_rgb, format_timestamp, read_color_preset, read_note};
 use crate::{
     error::StorageError,
     migrations::run_migrations,
-    repository::{NoteRepository, SettingsRepository},
+    repository::{ColorPresetRepository, NoteRepository, SettingsRepository},
 };
 
 const BODY_FONT_FAMILY_KEY: &str = "font.body_family";
 const BODY_FONT_SIZE_KEY: &str = "font.body_size";
 
-/// `SQLite`로 [`NoteRepository`]와 [`SettingsRepository`]를 구현하고 `FTS5 trigram` 색인으로 본문 검색을 지원합니다.
+/// `SQLite`로 [`NoteRepository`], [`ColorPresetRepository`], [`SettingsRepository`]를 구현하고
+/// `FTS5 trigram` 색인으로 본문 검색을 지원합니다.
 ///
 /// 파일에 저장하려면 [`Self::open`]을, 메모리에서만 사용하려면 [`Self::open_in_memory`]를 호출합니다.
 #[doc(alias = "FTS5")]
@@ -164,7 +166,7 @@ impl NoteRepository for SqliteNoteRepository {
             params![
                 note.id.to_string(),
                 note.body,
-                note.color.as_str(),
+                note.color.to_storage_string(),
                 note.always_on_top,
                 note.is_open,
                 bounds.x,
@@ -200,7 +202,7 @@ impl NoteRepository for SqliteNoteRepository {
             id,
             params![
                 patch.body,
-                patch.color.map(StickyColor::as_str),
+                patch.color.map(NoteColor::to_storage_string),
                 patch.always_on_top,
                 patch.is_open,
                 bounds.is_some(),
@@ -247,6 +249,44 @@ impl NoteRepository for SqliteNoteRepository {
     }
 }
 
+impl ColorPresetRepository for SqliteNoteRepository {
+    fn list_color_presets(&self) -> Result<Vec<CustomColorPreset>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, background_rgb, sort_order, created_at FROM color_presets
+             ORDER BY sort_order ASC, created_at ASC, id ASC",
+        )?;
+        stmt.query_and_then([], read_color_preset)?.collect()
+    }
+
+    fn upsert_color_preset(&self, preset: &CustomColorPreset) -> Result<(), StorageError> {
+        let name = CustomColorPreset::normalize_name(&preset.name)
+            .map_err(|_| DomainError::InvalidColor(preset.name.clone()))?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO color_presets(id, name, background_rgb, sort_order, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                preset.id.to_string(),
+                name,
+                checked_rgb(i64::from(preset.background_rgb))?,
+                preset.sort_order,
+                format_timestamp(preset.created_at)?,
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn delete_color_preset(&self, id: ColorPresetId) -> Result<bool, StorageError> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE notes SET color = 'yellow' WHERE color = ?1",
+            [NoteColor::Custom(id).to_storage_string()],
+        )?;
+        let removed = tx.execute("DELETE FROM color_presets WHERE id = ?1", [id.to_string()])?;
+        tx.commit()?;
+        Ok(removed > 0)
+    }
+}
+
 impl SettingsRepository for SqliteNoteRepository {
     fn load_settings(&self) -> Result<AppSettings, StorageError> {
         // 두 값을 같은 시점에 읽으며, 키가 없는 열은 NULL로 받습니다.
@@ -290,7 +330,7 @@ impl SettingsRepository for SqliteNoteRepository {
 
 #[cfg(test)]
 mod tests {
-    use sticky_memo_domain::BodyFontSize;
+    use sticky_memo_domain::{BodyFontSize, StickyColor};
 
     use super::*;
 
@@ -309,6 +349,183 @@ mod tests {
             ..NoteFilter::default()
         })
         .unwrap()
+    }
+
+    #[test]
+    fn color_presets_round_trip_and_replace_by_id() -> Result<(), StorageError> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let mut preset = CustomColorPreset::new("바다", 0, 0, NOW).unwrap();
+        assert_eq!(repo.list_color_presets()?, Vec::<CustomColorPreset>::new());
+        repo.upsert_color_preset(&preset)?;
+        assert_eq!(
+            repo.list_color_presets()?.as_slice(),
+            std::slice::from_ref(&preset)
+        );
+
+        preset.name = "  흰 구름  ".into();
+        preset.background_rgb = 0x00FF_FFFF;
+        preset.sort_order = -1;
+        repo.upsert_color_preset(&preset)?;
+        preset.name = "흰 구름".into();
+        let stored_name: String =
+            repo.conn
+                .query_row("SELECT name FROM color_presets", [], |row| row.get(0))?;
+        assert_eq!(stored_name, preset.name);
+        let id = preset.id;
+        assert_eq!(repo.list_color_presets()?, [preset]);
+        assert!(repo.delete_color_preset(id)?);
+        assert_eq!(repo.list_color_presets()?, Vec::<CustomColorPreset>::new());
+        assert!(!repo.delete_color_preset(id)?);
+        Ok(())
+    }
+
+    #[test]
+    fn color_presets_sort_by_order_then_creation_time_then_id() -> Result<(), StorageError> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let later = NOW + time::Duration::nanoseconds(1);
+        let first = CustomColorPreset::new("우선", 0, -1, later).unwrap();
+        let mut second = CustomColorPreset::new("둘", 0, 0, NOW).unwrap();
+        second.id = "00000000-0000-7000-8000-000000000001".parse()?;
+        let mut third = CustomColorPreset::new("셋", 0, 0, NOW).unwrap();
+        third.id = "00000000-0000-7000-8000-000000000002".parse()?;
+        let mut last = CustomColorPreset::new("마지막", 0, 0, later).unwrap();
+        last.id = "00000000-0000-7000-8000-000000000000".parse()?;
+        for preset in [&last, &third, &second, &first] {
+            repo.upsert_color_preset(preset)?;
+        }
+        assert_eq!(repo.list_color_presets()?, [first, second, third, last]);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_preset_updates_preserve_the_saved_preset() -> Result<(), StorageError> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let original = CustomColorPreset::new("바다", 0x12_34_AB, 0, NOW).unwrap();
+        repo.upsert_color_preset(&original)?;
+        let mut invalid = original.clone();
+        for (name, rgb) in [("  ", 0), ("줄\n바꿈", 0), ("바다", 0x0100_0000)] {
+            invalid.name = name.into();
+            invalid.background_rgb = rgb;
+            assert!(matches!(
+                repo.upsert_color_preset(&invalid),
+                Err(StorageError::Domain(DomainError::InvalidColor(_)))
+            ));
+        }
+        assert_eq!(repo.list_color_presets()?, [original]);
+        Ok(())
+    }
+
+    #[test]
+    fn corrupt_color_preset_rows_fail_the_whole_list() -> Result<(), StorageError> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let valid = CustomColorPreset::new("하늘", 0, -1, NOW).unwrap();
+        repo.upsert_color_preset(&valid)?;
+        let preset = CustomColorPreset::new("바다", 0, 0, NOW).unwrap();
+        for assignment in [
+            "name = '  '",
+            "background_rgb = -1",
+            "background_rgb = 16777216",
+            "created_at = 'bad'",
+            "id = 'bad'",
+        ] {
+            repo.upsert_color_preset(&preset)?;
+            repo.conn.execute(
+                &format!("UPDATE color_presets SET {assignment} WHERE id = ?"),
+                [preset.id.to_string()],
+            )?;
+            assert!(repo.list_color_presets().is_err(), "{assignment}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn builtin_note_colors_keep_their_storage_names() -> Result<(), StorageError> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        for color in StickyColor::ALL {
+            let note = repo.create(&Note::new("내장 색상", color, NOW))?;
+            let stored: String = repo.conn.query_row(
+                "SELECT color FROM notes WHERE id = ?",
+                [note.id.to_string()],
+                |row| row.get(0),
+            )?;
+            assert_eq!(stored, color.as_str());
+            assert_eq!(repo.get(note.id)?, Some(note));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn custom_note_colors_round_trip_and_filter_with_fts() -> Result<(), StorageError> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let sea = CustomColorPreset::new("바다", 0x12_34_AB, 0, NOW).unwrap();
+        let sky = CustomColorPreset::new("하늘", 0xAB_CD_EF, 1, NOW).unwrap();
+        repo.upsert_color_preset(&sea)?;
+        repo.upsert_color_preset(&sky)?;
+        let note = repo.create(&Note::new("주간 회의록", sea.id, NOW))?;
+        assert_eq!(repo.get(note.id)?.as_ref(), Some(&note));
+        repo.create(&Note::new("월간 회의록", StickyColor::Mint, NOW))?;
+        repo.create(&Note::new("장보기", sky.id, NOW))?;
+        let mut filter = NoteFilter {
+            color: Some(NoteColor::Custom(sea.id)),
+            search: "회의록".into(),
+            ..NoteFilter::default()
+        };
+        let id = note.id;
+        assert_eq!(repo.list(&filter)?, [note]);
+        let patch = NotePatch {
+            color: Some(NoteColor::Custom(sky.id)),
+            ..NotePatch::default()
+        };
+        let updated = repo.update(id, &patch, NOW)?;
+        assert_eq!(updated.color, NoteColor::Custom(sky.id));
+        assert_eq!(repo.list(&filter)?, Vec::<Note>::new());
+        filter.color = patch.color;
+        assert_eq!(repo.list(&filter)?, [updated]);
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_preset_resets_only_matching_notes_including_trash() -> Result<(), StorageError> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let sea = CustomColorPreset::new("바다", 0x12_34_AB, 0, NOW).unwrap();
+        let sky = CustomColorPreset::new("하늘", 0xAB_CD_EF, 1, NOW).unwrap();
+        repo.upsert_color_preset(&sea)?;
+        repo.upsert_color_preset(&sky)?;
+        let mut active = repo.create(&Note::new("회의록", sea.id, NOW))?;
+        let deleted = repo.create(&Note::new("휴지통", sea.id, NOW))?;
+        repo.soft_delete(deleted.id, NOW)?;
+        let mut trashed = repo.get(deleted.id)?.unwrap();
+        let other = repo.create(&Note::new("다른 프리셋", sky.id, NOW))?;
+        let builtin = repo.create(&Note::new("내장 색상", StickyColor::Graphite, NOW))?;
+
+        assert!(repo.delete_color_preset(sea.id)?);
+        active.color = StickyColor::Yellow.into();
+        trashed.color = StickyColor::Yellow.into();
+        assert_eq!(search(&repo, "회의록"), [active]);
+        assert_eq!(repo.get(trashed.id)?, Some(trashed));
+        assert_eq!(repo.get(other.id)?, Some(other));
+        assert_eq!(repo.get(builtin.id)?, Some(builtin));
+        assert_eq!(repo.list_color_presets()?, [sky]);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_preset_delete_rolls_back_note_color_change() -> Result<(), StorageError> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let preset = CustomColorPreset::new("바다", 0x12_34_AB, 0, NOW).unwrap();
+        repo.upsert_color_preset(&preset)?;
+        let note = repo.create(&Note::new("여행", preset.id, NOW))?;
+        repo.conn.execute_batch(
+            "CREATE TRIGGER reject_delete BEFORE DELETE ON color_presets
+             BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+        )?;
+        assert!(matches!(
+            repo.delete_color_preset(preset.id),
+            Err(StorageError::Sqlite(_))
+        ));
+        assert_eq!(repo.get(note.id)?, Some(note));
+        assert_eq!(repo.list_color_presets()?, [preset]);
+        Ok(())
     }
 
     #[test]
@@ -433,7 +650,7 @@ mod tests {
         };
         let patch = NotePatch {
             body: Some("수정".into()),
-            color: Some(StickyColor::Rose),
+            color: Some(StickyColor::Rose.into()),
             always_on_top: Some(true),
             is_open: Some(false),
             bounds: Some(bounds),
@@ -592,7 +809,7 @@ mod tests {
         assert_eq!(search(&repo, "  "), [third, second, first.clone()]);
         let filter = NoteFilter {
             only_open: true,
-            color: Some(StickyColor::Mint),
+            color: Some(StickyColor::Mint.into()),
             search: "회의록".into(),
             include_deleted: false,
         };
@@ -626,7 +843,7 @@ mod tests {
     fn metadata_updates_keep_body_indexed() {
         let (repo, note) = repo_with_note("회의록", StickyColor::Mint);
         let patch = NotePatch {
-            color: Some(StickyColor::Rose),
+            color: Some(StickyColor::Rose.into()),
             bounds: Some(WindowBounds {
                 x: Some(42.0),
                 ..note.bounds

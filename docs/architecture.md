@@ -19,7 +19,7 @@ flowchart TD
     App["sticky-memo-app<br/>(GPUI · gpui-kit 멀티 창 UI)"]
     Storage["sticky-memo-storage<br/>(SQLite WAL · FTS5 trigram · .md Export)"]
     Platform["sticky-memo-platform<br/>(Win32 FFI · Tray · Hotkey · macOS Dev)"]
-    Domain["sticky-memo-domain<br/>(Note · StickyColor · Checklist · Bounds)"]
+    Domain["sticky-memo-domain<br/>(Note · NoteColor · Checklist · Bounds)"]
 
     App --> Storage
     App --> Platform
@@ -32,8 +32,8 @@ flowchart TD
 
 | 크레이트 | 소유 책임 | 금지 경계 |
 | --- | --- | --- |
-| `sticky-memo-domain` | 값 모델(`AppSettings`, `Note`, `NoteId`(UUID v7), `StickyColor`, `WindowBounds`, `MonitorRect`), 메모 상태 전이 조건, 체크리스트 집계·토글, 창 좌표 보정·모니터 선택 | 화면 표현 정책, OS API, SQL, 파일 I/O, GPUI 타입, `unsafe` |
-| `sticky-memo-storage` | `NoteRepository`·`SettingsRepository` 트레이트, SQLite WAL과 `busy_timeout`, `user_version` 마이그레이션, FTS5 trigram 검색, 설치형·포터블 경로 해석, `.md` 내보내기 | UI 상태, Win32 FFI, `unsafe` |
+| `sticky-memo-domain` | 값 모델(`AppSettings`, `Note`, `NoteId`(UUID v7), `NoteColor`, `StickyColor`, `CustomColorPreset`, `WindowBounds`, `MonitorRect`), 메모 상태 전이 조건, 체크리스트 집계·토글, 창 좌표 보정·모니터 선택 | 화면 표현 정책, OS API, SQL, 파일 I/O, GPUI 타입, `unsafe` |
+| `sticky-memo-storage` | `NoteRepository`·`SettingsRepository`·`ColorPresetRepository` 트레이트, SQLite WAL과 `busy_timeout`, `user_version` 마이그레이션, FTS5 trigram 검색, 설치형·포터블 경로 해석, `.md` 내보내기 | UI 상태, Win32 FFI, `unsafe` |
 | `sticky-memo-platform` | `DesktopBridge`(트레이 `tray-icon`, 전역 단축키 `global-hotkey`, `PlatformEvent`), `AutoStart`/`OsAutoStart`(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), `SingleInstanceGuard`, `active_monitors`, `set_window_always_on_top`(`HWND_TOPMOST`) | SQL, GPUI 뷰 렌더 로직 (Win32 FFI만 제한적 `unsafe`) |
 | `sticky-memo-app` | `AppStore`(`Entity<AppStore>`), 허브 창(`NoteHubView`), 스티키 창(`StickyNoteView`), 색상·스타일, 멀티 창 동기화, 디바운스 자동 저장, 120ms 플랫폼 이벤트 폴링 브리지 | 직접 SQL 작성, 직접 Win32 FFI, `unsafe` |
 
@@ -43,7 +43,11 @@ flowchart TD
 
 [settings.rs](../crates/domain/src/settings.rs)의 `AppSettings`는 모든 메모가 공유하는 본문 글꼴과 글자 크기를 담습니다. 기본값은 시스템 기본 글꼴(`None`)과 `BodyFontSize::Medium`입니다. `BodyFontSize`는 글자 크기와 행간을 네 단계로 묶고, 저장 식별자(`13`·`14`·`16`·`18`)를 파싱할 때 지원하지 않는 값이면 `ParseBodyFontSizeError`를 반환합니다.
 
-`color.rs`는 색상 식별자와 직렬화만 담당합니다. `crates/app/src/theme.rs`와 하위 `theme/` 모듈(`palette`, `contrast`, `buttons`, `editor`)이 허브 창·스티키 창의 색상·타이포그래피·여백·반경 토큰, 다크 판정, 한국어 라벨, WCAG 대비 검증, 편집기·마크다운 스타일을 관리합니다.
+`color.rs`는 내장 6색의 식별자 `StickyColor`를 정의합니다. [color_preset.rs](../crates/domain/src/color_preset.rs)의 `NoteColor`는 내장색(`BuiltIn`)과 사용자 지정 프리셋(`Custom`)을 구분합니다. DB와 직렬화에 내장색은 기존 소문자 키를, 프리셋은 `custom:<uuid>`를 사용합니다. 기본값은 크림색(`yellow`)입니다.
+
+`CustomColorPreset`은 `ColorPresetId`(신규 발급 시 UUID v7), 이름, 24비트 sRGB 배경색, 표시 순서와 생성 시각을 보관합니다. 이름의 앞뒤 공백을 제거한 뒤 빈 이름, 제어 문자 포함, 32자 초과를 `ColorPresetError`로 구분합니다.
+
+`crates/app/src/theme.rs`와 하위 `theme/` 모듈(`palette`, `oklch`, `contrast`, `buttons`, `editor`)이 허브 창·스티키 창의 색상·타이포그래피·여백·반경 토큰, 다크 판정, 한국어 라벨, WCAG 대비 검증, 편집기·마크다운 스타일을 관리합니다.
 
 ### 플랫폼 통합
 
@@ -61,12 +65,14 @@ flowchart TD
 | --- | --- |
 | `main.rs`, `assets.rs` | 앱을 초기화하고 의존성을 조립하며 앱 아이콘과 GPUI 기본 에셋을 제공합니다. |
 | [theme/fonts.rs](../crates/app/src/theme/fonts.rs) | `FontCatalog`는 시스템 글꼴에서 세로쓰기용·내부용·지정된 기호 전용 글꼴과 중복 이름을 제외하고 권장·기타 목록을 구성합니다. 두 목록에서 대소문자를 구분하지 않고 부분 문자열을 검색합니다. |
+| [theme/oklch.rs](../crates/app/src/theme/oklch.rs), [theme/palette.rs](../crates/app/src/theme/palette.rs) | `derive_custom_sticky_theme`은 배경색에서 OKLCH 팔레트를 파생하고 대비 보정 여부와 최소 대비율을 반환합니다. `resolve_sticky_theme`과 `resolve_color_label`은 프리셋을 찾지 못하면 크림색 테마와 이름을 반환합니다. |
 | `shortcuts.rs` | 로컬 액션·키 바인딩·OS별 표시 라벨을 한곳에서 정의합니다. |
 | `relative_time.rs` | 현지 시각을 기준으로 상대 시간과 날짜를 표시합니다. |
 | `app_state.rs`, `app_state/{notes,errors,persistence}.rs` | `AppStore`는 `errors.rs`의 `StoreErrorKind`로 오류를 구분하고 `persistence.rs`에서 편집 저장·설정을 처리합니다. `NoteCatalog`는 전체 목록과 검색 결과를 분리하고 초기 로드 실패 시 환영 메모 생성을 보류합니다. |
 | `app_state/{pin,windows,placement,lifecycle}.rs` | `WindowRegistry`는 창별 `EffectivePinState`를 보관하고 `PinFailure`는 적용·복원·검증·저장·롤백 실패를 구분합니다. `placement.rs`·`lifecycle.rs`가 디스플레이 배치와 창 열기·복원·닫기를 처리합니다. |
 | `hub_view.rs`, `hub_view/{toolbar,settings,card,feedback}.rs` | 허브 창(`NoteHubView`)에서 메모 목록의 타이틀바·검색·필터, 설정 팝오버, 메모 카드, 오류·실행 취소 배너와 빈 상태를 표시합니다. `settings.rs`는 `시작 시 자동 실행` 스위치와 단축키 요약을 담당합니다. |
 | `sticky_view.rs`, `sticky_view/{editor,persistence,save}.rs` | 스티키 창의 편집기·미리보기 전환과 저장·닫기 수명 주기를 조율하고 `EditorSaveState`로 저장과 닫기를 구분합니다. |
+| `sticky_view/color_popover.rs` | 색상 선택 팝오버에서 내장색·프리셋 선택, 프리셋 추가·수정·삭제와 실시간 미리보기를 처리합니다. |
 | `sticky_view/{header,status}.rs` | 타이틀바와 삭제 확인 팝오버를 렌더링하고 상태바에 체크리스트 진행률과 저장·작업 오류를 표시합니다. |
 
 GPUI·Windows UI 회귀 방지 규칙은 [에이전트 작업 지침](../AGENTS.md#ui디자인-규칙)을, 시각 기준과 색상 토큰은 [디자인 시스템](design.md)을 따릅니다.
@@ -76,6 +82,14 @@ GPUI·Windows UI 회귀 방지 규칙은 [에이전트 작업 지침](../AGENTS.
 [AppStore](../crates/app/src/app_state.rs)는 초기화할 때 `SettingsRepository::load_settings`로 본문 설정을 읽습니다. 조회에 실패하면 기본값을 유지하고 `StoreErrorKind::Settings` 오류를 기록합니다.
 
 [persistence.rs](../crates/app/src/app_state/persistence.rs)의 `set_body_font_family`와 `set_body_font_size`는 글꼴 이름을 정규화한 뒤 값이 바뀐 경우에만 `save_settings`를 호출합니다. 저장에 성공하면 공유 설정을 갱신하고 실패하면 직전 값을 유지하며 오류를 기록합니다. 두 메서드는 결과를 구독 중인 뷰에 `cx.notify()`로 알립니다.
+
+#### 사용자 지정 색상 프리셋 수명 주기
+
+`AppStore`는 초기화할 때 `list_color_presets`로 공유 목록을 읽습니다. 조회에 실패하면 빈 목록을 유지하고 `StoreErrorKind::ColorPresets` 오류를 기록합니다.
+
+[persistence.rs](../crates/app/src/app_state/persistence.rs)는 새 프리셋을 목록 끝에 추가하고 수정 시 ID·표시 순서·생성 시각을 유지합니다. 저장소 쓰기에 성공한 뒤 공유 목록을 갱신하고, 실패하면 기존 목록을 유지하며 오류를 기록합니다. 각 작업 결과는 `cx.notify()`로 허브 창과 스티키 창에 알립니다.
+
+`delete_color_preset`이 오류 없이 끝나면 이미 삭제된 ID도 공유 목록에서 제거합니다. 해당 색상 필터가 선택되어 있으면 해제하고, 기본색으로 복원된 메모를 반영하기 위해 메모 목록을 다시 읽습니다.
 
 #### 편집과 창 수명 주기
 
@@ -117,7 +131,7 @@ sequenceDiagram
 
 ## 4. SQLite 스키마 설계 (WAL + FTS5 trigram)
 
-`crates/storage/src/lib.rs`는 모듈 선언과 재수출만 담당합니다. `repository.rs`는 `NoteRepository`와 `SettingsRepository` 계약을 정의하고 `sqlite.rs`는 연결과 트랜잭션을 관리합니다. `sqlite/row.rs`는 SQLite 행을 메모로 복원하고 저장 시각을 RFC 3339 형식으로 변환합니다. `sqlite/search.rs`는 필터와 FTS5로 검색 후보를 좁힌 뒤 메모 원문과 대조합니다. `paths.rs`는 설치형·포터블 경로를 결정하고 `test_temp_dir.rs`는 `#[cfg(test)]`에서만 임시 디렉터리를 관리합니다.
+`crates/storage/src/lib.rs`는 모듈 선언과 재수출만 담당합니다. `repository.rs`는 `NoteRepository`·`SettingsRepository`·`ColorPresetRepository` 계약을 정의하고 `sqlite.rs`는 연결과 트랜잭션을 관리합니다. `sqlite/row.rs`는 SQLite 행을 메모로 복원하고 저장 시각을 RFC 3339 형식으로 변환합니다. `sqlite/search.rs`는 필터와 FTS5로 검색 후보를 좁힌 뒤 메모 원문과 대조합니다. `paths.rs`는 설치형·포터블 경로를 결정하고 `test_temp_dir.rs`는 `#[cfg(test)]`에서만 임시 디렉터리를 관리합니다.
 
 `recovery.rs`의 복구 계약에 따라 `save_unsaved_recovery`는 메모 ID별로 변경 사항을 필드 단위로 병합합니다. 새 항목에 없는 필드는 기존 미복구 값을 유지합니다. 임시 파일을 동기화한 뒤 `unsaved-recovery.json`을 원자적으로 교체합니다.
 
@@ -134,11 +148,11 @@ PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;
 ```
 
-[migrations.rs](../crates/storage/src/migrations.rs)는 하나의 `IMMEDIATE` 트랜잭션에서 `PRAGMA user_version`을 확인하고 필요한 스키마를 적용합니다. 현재 버전은 `CURRENT_SCHEMA_VERSION = 2`입니다.
+[migrations.rs](../crates/storage/src/migrations.rs)는 하나의 `IMMEDIATE` 트랜잭션에서 `PRAGMA user_version`을 확인하고 필요한 스키마를 적용합니다. 현재 버전은 `CURRENT_SCHEMA_VERSION = 3`입니다.
 
-- 버전 `0`이면 V1과 V2를 순서대로 적용한 뒤 버전을 `2`로 기록합니다.
-- 버전 `1`이면 V2의 설정 테이블만 추가하고 버전을 `2`로 갱신합니다. 기존 메모와 FTS5 색인·트리거는 그대로 보존합니다.
-- 버전 `2`이면 변경을 건너뜁니다. 그 밖의 버전은 데이터를 변경하지 않고 `StorageError::UnsupportedSchemaVersion`을 반환합니다.
+- 버전 `0`이면 V1부터, `1`이면 V2부터, `2`이면 V3만 적용한 뒤 버전을 `3`으로 기록합니다.
+- V2에서 V3으로 올릴 때는 프리셋 테이블과 색인만 추가합니다. 기존 메모와 색상 키, 앱 설정, FTS5 색인과 트리거를 그대로 보존합니다.
+- 버전 `3`이면 변경을 건너뜁니다. 그 밖의 버전은 데이터를 변경하지 않고 `StorageError::UnsupportedSchemaVersion`을 반환합니다.
 
 #### V1 메모와 검색 색인
 
@@ -183,6 +197,24 @@ CREATE TABLE IF NOT EXISTS app_settings (
 | --- | --- |
 | `font.body_family` | 앞뒤 공백을 제거한 글꼴 이름을 저장합니다. 시스템 기본을 선택하거나 이름이 비어 있거나 제어 문자를 포함하거나 128자를 초과하면 해당 키를 삭제합니다. |
 | `font.body_size` | `BodyFontSize::as_str()`이 반환하는 크기 식별자를 문자열로 저장합니다. |
+
+#### V3 사용자 지정 색상 프리셋
+
+```sql
+CREATE TABLE IF NOT EXISTS color_presets (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    background_rgb INTEGER NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_color_presets_order
+    ON color_presets (sort_order ASC, created_at ASC);
+```
+
+`SqliteNoteRepository`는 [ColorPresetRepository](../crates/storage/src/repository.rs)를 구현합니다. `list_color_presets`는 `sort_order`, `created_at`, `id` 순으로 오름차순 정렬합니다. `upsert_color_preset`은 이름과 배경색을 검증한 뒤 ID를 기준으로 프리셋을 추가하거나 교체합니다.
+
+`delete_color_preset`은 하나의 `IMMEDIATE` 트랜잭션에서 해당 프리셋을 참조하는 모든 메모의 `notes.color`를 `custom:<uuid>`에서 `yellow`로 바꾼 뒤 프리셋 행을 삭제합니다. 휴지통의 메모도 포함하며 메모의 수정 시각은 유지합니다. 프리셋 행을 삭제하면 `true`를 반환합니다. 행이 이미 없어도 남은 참조를 기본색으로 복원하고 `false`를 반환합니다. 작업이 실패하면 두 변경을 함께 롤백합니다.
 
 ### 검색과 색인
 
