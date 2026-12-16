@@ -55,11 +55,9 @@ impl StickyNoteView {
 
     /// 새 편집으로 닫기 재시도를 취소하고 본문 저장 타이머를 다시 시작합니다.
     pub(super) fn schedule_body_save(&mut self, cx: &mut Context<'_, Self>) {
-        let had_close_error = self.save_state.close_failed();
         self.save_state.mark_body_dirty();
-        if had_close_error {
-            cx.notify();
-        }
+        // 자동 저장 전에 삭제를 눌러도 현재 본문에 맞게 확인 여부를 갱신합니다.
+        cx.notify();
         self.body_task = Some(cx.spawn(async move |view, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(300))
@@ -126,15 +124,21 @@ impl StickyNoteView {
         saved
     }
 
-    /// 마지막 좌표는 닫힘 상태와 함께 저장하고 실패하면 창과 편집 내용을 유지합니다.
+    /// 빈 메모는 영구 삭제하고 내용이 있으면 본문과 마지막 좌표, 닫힘 상태를 저장합니다.
     pub(super) fn close(&mut self, window: &Window, cx: &mut Context<'_, Self>) -> bool {
         self.body_task = None;
         self.bounds_task = None;
         let bounds = current_bounds(window).or(self.save_state.pending_bounds());
-        let closed = self.flush(SaveScope::Body, cx)
-            && self.store.update(cx, |store, cx| {
-                store.close_sticky_window(self.note_id, bounds, cx)
-            });
+        let closed = if self.editor.read(cx).value().trim().is_empty() {
+            self.store.update(cx, |store, cx| {
+                store.purge_empty_sticky_window(self.note_id, cx)
+            })
+        } else {
+            self.flush(SaveScope::Body, cx)
+                && self.store.update(cx, |store, cx| {
+                    store.close_sticky_window(self.note_id, bounds, cx)
+                })
+        };
         if !closed {
             self.save_state.mark_close_failed(bounds);
             cx.notify();

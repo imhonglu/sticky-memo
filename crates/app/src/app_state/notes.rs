@@ -180,6 +180,14 @@ impl<R: NoteRepository> NoteCatalog<R> {
         Ok(())
     }
 
+    /// 저장소에서 영구 삭제한 뒤 전체 목록에서도 메모를 제거했는지 반환합니다.
+    pub(crate) fn purge(&mut self, id: NoteId) -> Result<bool, StorageError> {
+        self.repo.purge(id)?;
+        let before = self.notes.len();
+        self.notes.retain(|note| note.id != id);
+        Ok(self.notes.len() != before)
+    }
+
     /// 휴지통에서 복원한 메모를 전체 목록에 수정 시각순으로 다시 삽입합니다.
     pub(super) fn restore(&mut self, id: NoteId) -> Result<Note, StorageError> {
         let restored = self.repo.restore(id, OffsetDateTime::now_utc())?;
@@ -276,6 +284,34 @@ mod tests {
         fn purge(&self, id: NoteId) -> Result<(), StorageError> {
             self.inner.purge(id)
         }
+    }
+
+    #[test]
+    fn purge_removes_only_the_target_from_storage_and_catalog() -> anyhow::Result<()> {
+        let mut catalog = NoteCatalog::new(SqliteNoteRepository::open_in_memory()?);
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let id = catalog.create(&Note::new("", StickyColor::Mint, now))?;
+        let other = Note::new("유지", StickyColor::Mint, now);
+        catalog.create(&other)?;
+
+        assert!(catalog.purge(id)?);
+        assert!(catalog.repo.get(id)?.is_none());
+        assert_eq!(catalog.all(), &[other]);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_purge_preserves_the_catalog_entry() -> anyhow::Result<()> {
+        let mut catalog = NoteCatalog::new(SqliteNoteRepository::open_in_memory()?);
+        let note = Note::new("", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
+        catalog.create(&note)?;
+        catalog.repo.purge(note.id)?;
+        assert!(matches!(
+            catalog.purge(note.id),
+            Err(StorageError::NoteNotFound(id)) if id == note.id
+        ));
+        assert_eq!(catalog.note(note.id), Some(&note));
+        Ok(())
     }
 
     #[test]
