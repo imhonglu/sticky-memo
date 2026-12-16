@@ -1,4 +1,4 @@
-//! 메모 목록의 빈 상태와 오류 배너를 구분하고 복구 동작을 제공합니다.
+//! 메모 목록의 빈 상태와 오류·삭제 배너를 표시하고 복구 동작을 제공합니다.
 
 use gpui_kit::component::{
     Sizable as _,
@@ -6,9 +6,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::{Div, div, prelude::*, px};
 
-use super::{NoteHubView, caption, card_title, preview_text};
+use super::{NoteHubView, caption, card_title};
 use crate::{
-    app_state::{AppStore, CATALOG_LOAD_ERROR},
+    app_state::AppStore,
     theme::{HubSurface, radius},
 };
 
@@ -100,48 +100,88 @@ impl NoteHubView {
             )
     }
 
+    /// 마지막 메모 삭제를 실행 취소하거나 안내를 닫을 수 있도록 합니다.
+    pub(super) fn undo_delete_banner(hub: &HubSurface, cx: &Context<'_, Self>) -> Div {
+        caption()
+            .bg(hub.card)
+            .border_1()
+            .border_color(hub.card_border)
+            .rounded(px(radius::SURFACE))
+            .px_2p5()
+            .py_1p5()
+            .text_color(hub.text)
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_1()
+            .child(div().flex_1().min_w_0().child("메모를 삭제했습니다."))
+            .child(
+                Button::new("undo-delete")
+                    .xsmall()
+                    .ghost()
+                    .rounded(px(radius::CONTROL))
+                    .label("실행 취소")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.store.update(cx, AppStore::restore_last_deleted);
+                    })),
+            )
+            .child(
+                Button::new("dismiss-delete")
+                    .xsmall()
+                    .ghost()
+                    .rounded(px(radius::CONTROL))
+                    .label("닫기")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.store.update(cx, AppStore::dismiss_deleted);
+                    })),
+            )
+    }
+
     /// 빈 상태의 원인에 따라 안내 문구와 실행 버튼을 표시합니다.
     pub(super) fn empty_state(state: EmptyState, hub: &HubSurface, cx: &Context<'_, Self>) -> Div {
-        let empty = div()
+        let (title, description, color, button) = match state {
+            EmptyState::LoadFailed => (
+                "메모 목록을 불러오지 못했습니다",
+                "잠시 후 다시 시도해 주세요.",
+                hub.danger,
+                Self::reload_button("reload-empty-notes", hub, cx),
+            ),
+            EmptyState::NoNotes => (
+                "아직 메모가 없습니다",
+                "새 메모를 만들어 화면에 붙여 두세요.",
+                hub.muted_text,
+                Self::new_button("first-note", cx).label("새 메모"),
+            ),
+            EmptyState::NoMatches => (
+                "일치하는 메모가 없습니다",
+                "검색어나 필터를 바꾸거나 초기화해 보세요.",
+                hub.muted_text,
+                Button::new("reset-filters")
+                    .small()
+                    .secondary()
+                    .rounded(px(radius::CONTROL))
+                    .label("필터 초기화")
+                    .on_click(cx.listener(|this, _, window, cx| this.reset_filters(window, cx))),
+            ),
+        };
+        div()
             .size_full()
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
             .gap_2()
-            .text_center();
-        match state {
-            EmptyState::LoadFailed => empty
-                .child(card_title(hub).child("메모를 다시 불러오세요"))
-                .child(caption().text_color(hub.danger).child(CATALOG_LOAD_ERROR))
-                .child(Self::reload_button("reload-empty-notes", hub, cx)),
-            EmptyState::NoNotes => empty
-                .child(card_title(hub).child("아직 메모가 없습니다"))
-                .child(
-                    caption()
-                        .text_color(hub.muted_text)
-                        .child("새 메모를 만들어 바탕화면에 붙여 두세요."),
-                )
-                .child(Self::new_button("first-note", cx).label("새 메모")),
-            EmptyState::NoMatches => empty
-                .child(preview_text(hub).child("조건에 맞는 메모가 없습니다."))
-                .child(
-                    Button::new("reset-filters")
-                        .small()
-                        .secondary()
-                        .rounded(px(radius::CONTROL))
-                        .label("필터 초기화")
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.reset_filters(window, cx)),
-                        ),
-                ),
-        }
+            .text_center()
+            .child(card_title(hub).child(title))
+            .child(caption().text_color(color).child(description))
+            .child(button)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_state::CATALOG_LOAD_ERROR;
 
     #[test]
     fn only_an_unfiltered_empty_catalog_prompts_for_a_first_note() {

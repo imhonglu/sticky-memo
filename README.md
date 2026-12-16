@@ -1,20 +1,21 @@
 # sticky-memo
 
 Rust와 [GPUI(`gpui-kit`)](https://github.com/longbridge/gpui-kit)로 만드는 Windows 네이티브 멀티 스티키 메모 앱입니다.
-트레이 상주, 전역 단축키, 개별 색상의 플로팅 스티키 창(항상 위에 표시), 마크다운 체크리스트, SQLite WAL + FTS5 한글 부분 검색을 목표로 합니다.
+트레이 상주, 전역 단축키, 개별 색상의 스티키 창과 상단 고정, 마크다운 체크리스트, SQLite WAL + FTS5 한글 부분 검색을 목표로 합니다.
 
 ## 핵심 특징
 
-- **멀티 창 모델**: 전체 메모를 검색·관리하는 허브 창(`NoteHubView`)과 메모마다 독립된 색상·크기·위치로 뜨는 스티키 창(`StickyNoteView`)
-- **마크다운 + 인터랙티브 체크리스트**: 마크다운 원문 편집과 체크박스 클릭 토글이 가능한 미리보기 전환
-- **SQLite 단일 DB(`WAL` + `FTS5 trigram`)**: 본문, 창 위치·크기, 색상의 자동 저장과 한글 부분 문자열 검색
-- **미저장 변경 복구**: 앱이 강제 종료될 때 저장에 실패한 변경 사항을 `unsaved-recovery.json`에 백업하고 다음 시작 시 자동으로 복구합니다.
-- **저장소 계층 전용 기능**: `.md` 내보내기와 휴지통 복구는 `sticky-memo-storage`에 구현되어 있으며, 앱 UI 진입점은 후속 과제
-- **Windows 네이티브 통합 + macOS 개발 지원**: 아래 기능을 `platform` 크레이트로 격리해 macOS에서도 일상 개발과 UI 실행 가능
-  - 트레이, 전역 단축키, `HWND_TOPMOST` 기반 항상 위에 표시
-  - 단일 인스턴스, 모니터 작업 영역 조회, 자동 실행
+- **메모 목록**에서 전체 메모를 검색하고 관리합니다. 메모마다 독립된 스티키 창을 열고 색상·크기·위치와 상단 고정 여부를 설정할 수 있습니다.
+- 메모를 삭제한 직후 메모 목록의 **실행 취소**를 누르면 마지막으로 삭제한 메모가 스티키 창에 다시 열립니다.
+- Windows에서 **트레이 아이콘을 좌클릭**하면 메모 목록이 열립니다. 우클릭하면 `새 메모`·`메모 목록 열기`·`종료`를 선택할 수 있습니다.
+- 메모 목록의 **설정**(⚙)에서 `시작 시 자동 실행`을 켜거나 끄고 앱 단축키와 전역 단축키를 확인합니다.
+- **마크다운** 원문을 편집하고 미리보기에서 체크박스를 클릭해 완료 상태를 바꿉니다.
+- **SQLite 단일 DB**(`WAL` + `FTS5 trigram`)에 본문, 창 위치·크기, 색상을 자동 저장하고 한글 부분 문자열 검색을 지원합니다.
+- 앱 종료 처리 중 저장에 실패하면 **미저장 변경 사항**을 `unsaved-recovery.json`에 백업하고 다음 시작 시 자동으로 복구합니다.
+- 전체 휴지통 목록과 영구 삭제 UI, `.md` 내보내기 UI는 후속 과제입니다.
+- **Windows 네이티브 기능**은 `platform` 크레이트에서 처리합니다. 단일 인스턴스, 모니터 작업 영역 조회, `HWND_TOPMOST` 기반 상단 고정을 지원하며 macOS에서도 앱을 개발하고 실행할 수 있습니다.
 - **화면 밖 스티키 창 복구** 시 앱은 GPUI의 작업 영역 목록을 사용하고, 목록이 비면 `platform`으로 작업 영역을 조회합니다. `domain`은 창 좌표를 화면 안으로 보정하고 GPUI 목록이 있을 때 대상 모니터를 선택합니다.
-- **설치형 + 포터블 병행**: 기본 `%LOCALAPPDATA%` 저장과 `--portable`/`.portable` 마커 기반 포터블 모드 지원
+- **설치형**은 기본적으로 `%LOCALAPPDATA%`에 저장합니다. `--portable` 옵션이나 `.portable` 마커로 포터블 모드를 사용할 수 있습니다.
 
 ## 시작
 
@@ -52,11 +53,12 @@ cargo run -p sticky-memo-app -- --portable
 | 구분 | 키·옵션 | 동작 |
 | --- | --- | --- |
 | 전역 단축키 | `Ctrl+Alt+N` | 새 메모 |
-| 전역 단축키 | `Ctrl+Alt+M` | 허브 창 열기/닫기 토글 |
+| 전역 단축키 | `Ctrl+Alt+M` | 메모 목록 열기/닫기 |
 | 앱 단축키 | `Ctrl+N` / `⌘N` | 새 메모 |
+| 앱 단축키 | `Ctrl+M` / `⌘M` | 메모 목록 열기 |
 | 앱 단축키 | `Ctrl+E` / `⌘E` | 미리보기 전환 |
-| 앱 단축키 | `Ctrl+P` / `⌘P` | 항상 위에 표시 전환 |
-| 앱 단축키 | `Ctrl+F` / `⌘F` | 허브 창 검색 |
+| 앱 단축키 | `Ctrl+P` / `⌘P` | 상단 고정 전환 |
+| 앱 단축키 | `Ctrl+F` / `⌘F` | 메모 목록 검색 |
 | 앱 단축키(macOS) | `⌘Q` | 미저장 편집 내용을 저장한 후 앱 종료 |
 | 실행 옵션 | `--portable` | 실행 파일 옆 `data/`에 저장하는 포터블 모드 |
 | 환경 변수 | `STICKY_MEMO_DATA_DIR` | 설치형 모드의 데이터 디렉터리 지정(개발·테스트 격리용) |
@@ -70,7 +72,7 @@ cargo run -p sticky-memo-app -- --portable
 | `crates/domain` | `sticky-memo-domain` | 순수 도메인 모델(`Note`, `StickyColor`, `WindowBounds`), 마크다운 체크리스트, 창 좌표 클램핑·모니터 선택 (`#![forbid(unsafe_code)]`) |
 | `crates/storage` | `sticky-memo-storage` | SQLite(WAL + FTS5 trigram) 마이그레이션, 리포지토리, 경로 해석, `.md` 내보내기, 미저장 변경 복구(`unsaved-recovery.json`) (`#![forbid(unsafe_code)]`) |
 | `crates/platform` | `sticky-memo-platform` | 트레이, 전역 단축키, `HWND_TOPMOST`, 단일 인스턴스, 자동 실행, 모니터 조회(Win32 + macOS 개발 어댑터) |
-| `crates/app` | `sticky-memo-app` | `gpui-kit` 멀티 창 UI(`hub_view`, `sticky_view`, `app_state`, `theme`), 바이너리 `sticky-memo` (`#![forbid(unsafe_code)]`) |
+| `crates/app` | `sticky-memo-app` | `gpui-kit` 멀티 창 UI, 허브 창(`NoteHubView`, `hub_view`), 스티키 창(`StickyNoteView`, `sticky_view`), `app_state`, `theme`, 바이너리 `sticky-memo` (`#![forbid(unsafe_code)]`) |
 
 ## 문서
 

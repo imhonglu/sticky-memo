@@ -9,7 +9,6 @@ use gpui_kit::component::{
 use gpui_kit::{Div, FontWeight, Window, assets::IconName, div, prelude::*, px};
 
 use sticky_memo_domain::StickyColor;
-use sticky_memo_storage::StorageMode;
 
 use super::{NoteHubView, caption};
 use crate::{
@@ -30,44 +29,20 @@ impl NoteHubView {
             .on_click(cx.listener(|this, _, _, cx| this.new_note(cx)))
     }
 
-    /// 타이틀바에 저장 모드와 자동 실행·새 메모 버튼을 표시합니다.
+    /// 타이틀바에 앱 제목과 설정·새 메모 버튼을 표시합니다.
     pub(super) fn header(&self, hub: &HubSurface, cx: &Context<'_, Self>) -> TitleBar {
-        let store = self.store.read(cx);
-        let enabled = store.auto_start_enabled();
         TitleBar::new()
             .bg(hub.canvas)
             .border_color(hub.card_border)
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
                     .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(typography::TITLE_HUB_SIZE))
-                            .line_height(px(typography::TITLE_HUB_LINE_HEIGHT))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hub.text)
-                            .truncate()
-                            .child("Sticky Memo"),
-                    )
-                    .when(
-                        matches!(store.storage_mode(), StorageMode::Portable),
-                        |row| {
-                            row.child(
-                                caption()
-                                    .flex_shrink_0()
-                                    .rounded_full()
-                                    .bg(hub.badge_bg)
-                                    .text_color(hub.badge_text)
-                                    .px_2()
-                                    .py_0p5()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("포터블"),
-                            )
-                        },
-                    ),
+                    .text_size(px(typography::TITLE_HUB_SIZE))
+                    .line_height(px(typography::TITLE_HUB_LINE_HEIGHT))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(hub.text)
+                    .truncate()
+                    .child("Sticky Memo"),
             )
             .child(
                 div()
@@ -76,23 +51,7 @@ impl NoteHubView {
                     .gap_1()
                     .pr_3()
                     .occlude()
-                    .child(
-                        Button::new("startup")
-                            .small()
-                            .ghost()
-                            .rounded(px(radius::CONTROL))
-                            .selected(enabled)
-                            .toggled(enabled)
-                            .icon(IconName::Power)
-                            .tooltip(if enabled {
-                                "로그인 시 자동 실행: 켜짐"
-                            } else {
-                                "로그인 시 자동 실행: 꺼짐"
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.store.update(cx, AppStore::toggle_auto_start);
-                            })),
-                    )
+                    .child(self.settings_popover(hub))
                     .child(Self::new_button("new", cx)),
             )
     }
@@ -148,6 +107,7 @@ impl NoteHubView {
                     .selected(all)
                     .toggled(all)
                     .label("전체")
+                    .tooltip("전체 메모 보기")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.pinned_only = false;
                         this.store
@@ -162,6 +122,7 @@ impl NoteHubView {
                     .selected(self.pinned_only)
                     .toggled(self.pinned_only)
                     .label("고정")
+                    .tooltip("상단 고정 메모만 보기")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.pinned_only = !this.pinned_only;
                         cx.notify();

@@ -41,11 +41,11 @@ impl PinFailure {
     /// 실패한 단계에 따라 메모와 허브에 표시할 문구를 반환합니다.
     pub(super) fn message(&self) -> &'static str {
         match self {
-            Self::Apply => "창 고정을 변경하지 못했습니다.",
-            Self::Restore => "창 고정을 복원하지 못했습니다.",
-            Self::Verify => "창 고정 상태를 확인하지 못했습니다.",
-            Self::Persist => "창 고정 설정을 저장하지 못했습니다.",
-            Self::Rollback => "창 고정 저장과 복구에 실패했습니다.",
+            Self::Apply => "상단 고정을 변경하지 못했습니다.",
+            Self::Restore => "상단 고정을 복원하지 못했습니다.",
+            Self::Verify => "상단 고정 상태를 확인하지 못했습니다.",
+            Self::Persist => "상단 고정 설정을 저장하지 못했습니다.",
+            Self::Rollback => "상단 고정 저장과 복구에 실패했습니다.",
         }
     }
 }
@@ -140,6 +140,15 @@ mod tests {
     fn unverified() -> TopmostApplyOutcome {
         TopmostApplyOutcome::Unverified {
             reason: "재조회 실패".into(),
+        }
+    }
+
+    #[test]
+    fn pin_failure_messages_use_consistent_terminology() {
+        use PinFailure::{Apply, Persist, Restore, Rollback, Verify};
+
+        for failure in [Apply, Restore, Verify, Persist, Rollback] {
+            assert!(failure.message().starts_with("상단 고정"), "{failure:?}");
         }
     }
 

@@ -19,20 +19,25 @@ use gpui_kit::{
     px,
 };
 
-use sticky_memo_domain::NoteId;
+use sticky_memo_domain::{Note, NoteId, derive_title};
 
 pub(crate) use self::save::PendingEdit;
 use self::{save::EditorSaveState, status::ActionError};
 use crate::{
     app_state::AppStore,
-    shortcuts::{NewStickyNote, ToggleAlwaysOnTop, TogglePreview},
+    shortcuts::{NewStickyNote, ShowNoteList, ToggleAlwaysOnTop, TogglePreview},
     theme::{self, spacing, sticky_editor_style, sticky_markdown_style, sticky_theme, typography},
 };
+
+fn sticky_window_title(title: &str) -> String {
+    format!("{title} - Sticky Memo")
+}
 
 /// 개별 메모의 편집과 마크다운 미리보기를 담당합니다.
 pub(crate) struct StickyNoteView {
     store: Entity<AppStore>,
     note_id: NoteId,
+    last_window_title: String,
     editor: Entity<TextareaState>,
     focus: FocusHandle,
     preview_body: Option<SharedString>,
@@ -60,7 +65,12 @@ impl StickyNoteView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        window.set_window_title("Sticky Memo");
+        let note_title = store
+            .read(cx)
+            .note(note_id)
+            .map_or_else(|| derive_title(""), Note::title);
+        let title = sticky_window_title(&note_title);
+        window.set_window_title(&title);
         let (editor, edits) = Self::new_editor(&store, note_id, window, cx);
         let changes = cx.observe(&store, |_, _, cx| cx.notify());
         let appearance = window.observe_window_appearance(theme::sync_system_appearance_if_changed);
@@ -75,6 +85,7 @@ impl StickyNoteView {
         Self {
             store,
             note_id,
+            last_window_title: title,
             editor,
             focus: cx.focus_handle(),
             preview_body: None,
@@ -93,14 +104,23 @@ impl StickyNoteView {
             }
         });
     }
+
+    fn open_note_list(&self, cx: &mut Context<'_, Self>) {
+        self.store.update(cx, AppStore::open_or_focus_hub);
+    }
 }
 
 impl Render for StickyNoteView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let store = self.store.read(cx);
         let Some(note) = store.note(self.note_id) else {
             return div();
         };
+        let title = sticky_window_title(&note.title());
+        if title != self.last_window_title {
+            window.set_window_title(&title);
+            self.last_window_title = title;
+        }
         let theme = sticky_theme(note.color);
         let stats = note.checklist_stats();
         let header = self.header(&theme, note.color, store.effective_pinned(note), cx);
@@ -141,6 +161,7 @@ impl Render for StickyNoteView {
             .flex_col()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &NewStickyNote, _, cx| this.new_note(cx)))
+            .on_action(cx.listener(|this, _: &ShowNoteList, _, cx| this.open_note_list(cx)))
             .on_action(
                 cx.listener(|this, _: &TogglePreview, window, cx| this.toggle_preview(window, cx)),
             )
@@ -152,5 +173,19 @@ impl Render for StickyNoteView {
             .child(header)
             .child(body);
         self.with_status(root, &theme, stats, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sticky_window_title;
+
+    #[test]
+    fn window_title_includes_note_title_and_app_name() {
+        assert_eq!(sticky_window_title("장보기"), "장보기 - Sticky Memo");
+        assert_eq!(
+            sticky_window_title("제목 없는 메모"),
+            "제목 없는 메모 - Sticky Memo"
+        );
     }
 }

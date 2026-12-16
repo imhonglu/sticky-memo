@@ -2,6 +2,7 @@
 
 mod card;
 mod feedback;
+mod settings;
 mod toolbar;
 
 use std::{fmt, time::Duration};
@@ -35,7 +36,7 @@ fn card_title(hub: &HubSurface) -> Div {
         .text_color(hub.text)
 }
 
-/// 메모 요약과 검색 결과 안내에 본문 서식을 적용합니다.
+/// 메모 요약과 설정 항목에 본문 서식을 적용합니다.
 fn preview_text(hub: &HubSurface) -> Div {
     div()
         .text_size(px(typography::CARD_PREVIEW_SIZE))
@@ -72,6 +73,7 @@ impl NoteHubView {
         window.set_window_title("Sticky Memo");
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
+                .clean_on_escape()
                 .placeholder("메모 검색")
                 .default_value(&store.read(cx).filter().search)
         });
@@ -178,6 +180,9 @@ impl Render for NoteHubView {
                             load_failed && visible > 0,
                             cx,
                         ))
+                    })
+                    .when(store.last_deleted().is_some(), |content| {
+                        content.child(Self::undo_delete_banner(&hub, cx))
                     })
                     .child(list.when_some(empty, |list, state| {
                         list.child(Self::empty_state(state, &hub, cx))

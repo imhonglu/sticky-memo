@@ -8,6 +8,7 @@ gpui_kit::actions!(
     sticky_memo,
     [
         NewStickyNote,
+        ShowNoteList,
         TogglePreview,
         ToggleAlwaysOnTop,
         FocusSearch,
@@ -25,14 +26,16 @@ const SHORTCUT_OS: OperatingSystem = if cfg!(target_os = "macos") {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocalShortcut {
     NewNote,
+    ShowNoteList,
     TogglePreview,
     ToggleAlwaysOnTop,
     FocusSearch,
 }
 
 impl LocalShortcut {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::NewNote,
+        Self::ShowNoteList,
         Self::TogglePreview,
         Self::ToggleAlwaysOnTop,
         Self::FocusSearch,
@@ -50,6 +53,7 @@ impl LocalShortcut {
         };
         match self {
             Self::NewNote => KeyBinding::new(stroke("cmd-n", "ctrl-n"), NewStickyNote, None),
+            Self::ShowNoteList => KeyBinding::new(stroke("cmd-m", "ctrl-m"), ShowNoteList, None),
             Self::TogglePreview => KeyBinding::new(stroke("cmd-e", "ctrl-e"), TogglePreview, None),
             Self::ToggleAlwaysOnTop => {
                 KeyBinding::new(stroke("cmd-p", "ctrl-p"), ToggleAlwaysOnTop, None)
@@ -82,7 +86,7 @@ fn macos_quit_binding() -> KeyBinding {
 }
 
 /// 현재 운영체제의 로컬 단축키를 등록할 순서대로 반환합니다.
-fn key_bindings() -> [KeyBinding; 4] {
+fn key_bindings() -> [KeyBinding; 5] {
     LocalShortcut::ALL.map(|shortcut| shortcut.binding(SHORTCUT_OS))
 }
 
@@ -116,7 +120,10 @@ mod tests {
 
     #[test]
     fn shortcuts_use_command_on_mac_and_control_on_windows() {
-        for (shortcut, letter) in LocalShortcut::ALL.into_iter().zip(['n', 'e', 'p', 'f']) {
+        for (shortcut, letter) in LocalShortcut::ALL
+            .into_iter()
+            .zip(['n', 'm', 'e', 'p', 'f'])
+        {
             let key = format!("secondary-{letter}");
             let mac = Keystroke::parse_with_os(&key, OperatingSystem::Mac).unwrap();
             let windows = Keystroke::parse_with_os(&key, OperatingSystem::Windows).unwrap();
@@ -134,8 +141,9 @@ mod tests {
 
     #[test]
     fn shortcut_labels_match_registered_keys_and_actions() {
-        let expected: [(LocalShortcut, char, &dyn gpui_kit::Action); 4] = [
+        let expected: [(LocalShortcut, char, &dyn gpui_kit::Action); 5] = [
             (LocalShortcut::NewNote, 'N', &NewStickyNote),
+            (LocalShortcut::ShowNoteList, 'M', &ShowNoteList),
             (LocalShortcut::TogglePreview, 'E', &TogglePreview),
             (LocalShortcut::ToggleAlwaysOnTop, 'P', &ToggleAlwaysOnTop),
             (LocalShortcut::FocusSearch, 'F', &FocusSearch),

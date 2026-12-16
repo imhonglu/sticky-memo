@@ -4,11 +4,11 @@
 
 ## 1. 목표와 제약
 
-- **제품 형태**: Windows Sticky Notes 스타일의 멀티 창 플로팅 스티키 메모 앱 (개별 스티키 창 + 전체 목록·검색 허브 창)
+- **제품 형태**: Windows Sticky Notes 스타일의 멀티 창 플로팅 스티키 메모 앱 (개별 스티키 창 + 메모 목록과 검색을 담당하는 허브 창(`NoteHubView`))
 - **편집 경험**: 마크다운 원문 편집 + 인터랙티브 체크리스트 토글/미리보기, Windows 한글 IME 호환
 - **데이터 신뢰성**: 아래 상태의 자동 저장과 크래시 복구, 한글 부분 검색
   - 본문, 창 위치·크기
-  - 색상, 항상 위에 표시 상태, 열림 상태
+  - 색상, 상단 고정 상태, 열림 상태
 - **개발 워크플로**: macOS에서 일상 개발, UI 실행, 단위 테스트를 수행하고, GitHub Actions `windows-latest`와 `macos-latest`에서 동일한 `mise run check`를 실행하며, Windows 실기에서 네이티브 동작 검증과 패키징 수행
 - **안전성과 유지보수**: Rust 입문자도 실수하기 어려운 컴파일 타임 경계(단방향 크레이트, `unsafe` 격리, `unwrap`/`panic` 차단)
 
@@ -48,7 +48,7 @@ flowchart TD
 - `desktop.rs`의 `DesktopBridge`는 `tray.rs`의 `TrayController`와 `hotkey.rs`의 `HotKeyController`(`HotkeyConfig`)를 각각 초기화합니다. 일부 등록에 실패해도 성공한 기능은 유지합니다. 전역 이벤트 수신기를 공유하므로 프로세스당 하나만 활성화합니다.
 - `window/monitors.rs`는 활성 모니터의 작업 영역을 조회하고 `window.rs`는 `active_monitors`를 재수출합니다.
 - `window.rs`의 `set_window_always_on_top`은 Windows에서 핸들 조회나 `SetWindowPos`가 실패하면 `PlatformError::WindowControl`을 반환합니다. 적용 후 `WS_EX_TOPMOST` 조회가 실패하면 한 번 더 조회합니다. `TopmostApplyOutcome`은 요청과 일치한 상태(`Applied`), 불일치한 실제 상태(`Mismatch`), 두 번 모두 조회에 실패한 상태(`Unverified`)를 구분합니다.
-- `autostart.rs`는 `AutoStart` 트레이트와 `OsAutoStart` 구현을 제공합니다. `autostart/win32.rs`는 Win32 FFI로 자동 실행 레지스트리 설정을 관리합니다.
+- `autostart.rs`는 `AutoStart` 트레이트와 `OsAutoStart` 구현을 제공합니다. `autostart/win32.rs`는 Win32 FFI로 `시작 시 자동 실행` 레지스트리 설정을 관리합니다.
 - `instance.rs`의 `SingleInstanceGuard`는 Windows에서 Named Mutex, 그 외 환경에서 파일 잠금으로 중복 실행을 막습니다. 비-Windows 테스트에서도 같은 경로에 별도 잠금 파일이 생기지 않도록 잠금 해제 후 파일을 남깁니다.
 
 ## 3. 멀티 창 상태 동기화 흐름
@@ -62,15 +62,15 @@ flowchart TD
 | `relative_time.rs` | 현지 시각을 기준으로 상대 시간과 날짜를 표시합니다. |
 | `app_state.rs`, `app_state/{notes,errors,persistence}.rs` | `AppStore`는 `errors.rs`의 `StoreErrorKind`로 오류를 구분하고 `persistence.rs`에서 편집 저장·설정을 처리합니다. `NoteCatalog`는 전체 목록과 검색 결과를 분리하고 초기 로드 실패 시 환영 메모 생성을 보류합니다. |
 | `app_state/{pin,windows,placement,lifecycle}.rs` | `WindowRegistry`는 창별 `EffectivePinState`를 보관하고 `PinFailure`는 적용·복원·검증·저장·롤백 실패를 구분합니다. `placement.rs`·`lifecycle.rs`가 디스플레이 배치와 창 열기·복원·닫기를 처리합니다. |
-| `hub_view.rs`, `hub_view/{toolbar,card,feedback}.rs` | 허브 창에서 타이틀바·검색·필터, 메모 카드, 오류 배너와 빈 상태를 표시합니다. |
+| `hub_view.rs`, `hub_view/{toolbar,settings,card,feedback}.rs` | 허브 창(`NoteHubView`)에서 메모 목록의 타이틀바·검색·필터, 설정 팝오버, 메모 카드, 오류·실행 취소 배너와 빈 상태를 표시합니다. `settings.rs`는 `시작 시 자동 실행` 스위치와 단축키 요약을 담당합니다. |
 | `sticky_view.rs`, `sticky_view/{editor,persistence,save}.rs` | 스티키 창의 편집기·미리보기 전환과 저장·닫기 수명 주기를 조율하고 `EditorSaveState`로 저장과 닫기를 구분합니다. |
-| `sticky_view/{header,status}.rs` | 타이틀바와 상태바를 렌더링하고 체크리스트 진행률과 저장·작업 오류를 표시합니다. |
+| `sticky_view/{header,status}.rs` | 타이틀바와 삭제 확인 팝오버를 렌더링하고 상태바에 체크리스트 진행률과 저장·작업 오류를 표시합니다. |
 
 GPUI·Windows UI 회귀 방지 규칙은 [에이전트 작업 지침](../AGENTS.md#ui디자인-규칙)을, 시각 기준과 색상 토큰은 [디자인 시스템](design.md)을 따릅니다.
 
 #### 편집과 창 수명 주기
 
-저장할 때는 스티키 창이 변경된 본문과 좌표를 `PendingEdit`에 담아 `AppStore`로 전달합니다. 이 단방향 계약에서 편집 상태는 뷰가 소유하고, 저장에 성공한 항목만 대기 상태에서 해제합니다. 닫기는 편집 저장이 성공한 뒤 마지막 좌표와 닫힘 상태를 기록하는 별도 단계입니다.
+스티키 창은 메모 제목에 맞춰 OS 창 제목을 `<메모 제목> - Sticky Memo`로 갱신합니다. 저장할 때는 스티키 창이 변경된 본문과 좌표를 `PendingEdit`에 담아 `AppStore`로 전달합니다. 이 단방향 계약에서 편집 상태는 뷰가 소유하고, 저장에 성공한 항목만 대기 상태에서 해제합니다. 닫기는 편집 저장이 성공한 뒤 마지막 좌표와 닫힘 상태를 기록하는 별도 단계입니다.
 
 GPUI는 하나의 프로세스 안에서 여러 OS 창을 띄우고 단일 공유 `Entity<AppStore>`를 구독(`cx.observe`)할 수 있습니다.
 
@@ -95,13 +95,14 @@ sequenceDiagram
 
 - **단일 진실 공급원(Single Source of Truth)**: SQLite DB가 영구 저장 정본이고, 런타임 메모리 캐시와 열린 창 레지스트리는 `Entity<AppStore>`가 단독 소유합니다.
 - **자동 저장**: 스티키 창은 본문 변경을 300ms, 창 이동·크기 변경을 250ms 디바운스 후 저장합니다. 미리보기 전환 시에는 변경된 본문만 즉시 저장합니다. 색상 변경은 즉시 저장합니다.
-- **항상 위에 표시** 설정은 요청과 일치하는 상태를 확인한 뒤에만 변경값을 DB에 저장합니다. 불일치하면 확인한 실제 값을 표시합니다. 적용·복원·롤백 결과가 `EffectivePinState::Unverified`이면 마지막 확인값은 화면에만 사용하고, 다음 요청이 표시값과 같아도 OS에 다시 적용하고 검증합니다.
-- **창 닫기·메모 삭제**: 대기 중인 편집 내용을 먼저 저장합니다. 저장에 실패하면 요청한 작업을 중단하고 창과 편집 내용을 유지합니다.
+- **상단 고정** 설정은 요청과 일치하는 상태를 확인한 뒤에만 변경값을 DB에 저장합니다. 불일치하면 확인한 실제 값을 표시합니다. 적용·복원·롤백 결과가 `EffectivePinState::Unverified`이면 마지막 확인값은 화면에만 사용하고, 다음 요청이 표시값과 같아도 OS에 다시 적용하고 검증합니다.
+- 스티키 창에서 **삭제**를 누르면 확인 팝오버를 엽니다. 삭제를 확인하거나 창을 닫을 때는 대기 중인 편집 내용을 먼저 저장합니다. 저장에 실패하면 요청한 작업을 중단하고 창과 편집 내용을 유지합니다.
+- 삭제 직후 메모 목록에서 **실행 취소**를 누르면 `AppStore::restore_last_deleted`가 마지막으로 삭제한 메모의 ID로 `NoteCatalog::restore`를 호출합니다. 복원에 성공하면 실행 취소 대상을 지우고 스티키 창을 다시 엽니다. 배너의 `닫기`를 누르면 복원 없이 실행 취소 대상을 지웁니다.
 - **대화형 앱 종료**: 트레이의 `PlatformEvent::Quit`과 macOS의 `Cmd+Q`·앱 메뉴 종료 액션(`QuitApp`)은 모두 `AppStore::request_quit`으로 연결합니다. `flush_all_interactive`는 열린 스티키 창마다 저장을 시도합니다. 실패한 메모가 있으면 개수와 ID를 기록하고 해당 창 하나를 활성화한 뒤 종료를 중단합니다. 모든 저장이 성공한 경우에만 `cx.quit()`을 호출합니다.
 - **OS·GPUI 앱 종료**: 종료를 취소할 수 없는 `on_app_quit` 단계에서는 `AppStore::flush_all_for_quit`이 각 창의 기준 본문, 편집한 본문과 좌표를 확보한 뒤 저장을 시도합니다. 창을 활성화하지 않고 실패한 항목만 모아 DB와 같은 디렉터리의 `unsaved-recovery.json`에 원자적으로 백업합니다. 종료 콜백이 실행되지 않는 프로세스 강제 종료나 전원 차단에는 이 백업이 동작하지 않습니다.
 - **시작 시 자동 복구**: DB를 연 직후 `AppStore`가 목록을 읽기 전에 `apply_unsaved_recovery`를 호출합니다. 원본에 적용한 수, 별도 복구본 수와 손상 파일 격리 여부를 경고로 기록합니다. 복구에 실패하면 오류를 기록하고 앱 시작을 계속합니다.
 - **새 메모 배치**: `AppStore::create_and_open_note`는 열려 있거나 생성 중인 스티키 창 수 `n`(10개 주기)에 따라 `(100 + 24n, 100 + 24n)` 위치에 새 메모를 엽니다.
-- **플랫폼 이벤트 브리지**: 앱은 120ms 주기로 `DesktopBridge` 이벤트를 폴링합니다. 트레이의 `ShowHub`는 허브 창을 열거나 앞으로 가져오고, 전역 단축키의 `ToggleHub`는 허브 창을 열거나 닫습니다.
+- **플랫폼 이벤트 브리지**: 앱은 120ms 주기로 `DesktopBridge` 이벤트를 폴링합니다. 트레이 아이콘을 우클릭하면 `새 메모`·`메모 목록 열기`·`종료` 메뉴가 나타납니다. 아이콘을 좌클릭하거나 `메모 목록 열기`를 선택하면 `ShowHub`가 허브 창을 열거나 앞으로 가져옵니다. 전역 단축키의 `ToggleHub`는 허브 창을 열거나 닫습니다.
 - **중복 창 방지**: 이미 열린 `NoteId`를 허브 창에서 다시 클릭하면 새 창을 만들지 않고 기존 `AnyWindowHandle`을 활성화(`activate_window`)합니다.
 - **다중 모니터 복원**은 `app_state/placement.rs`에서 GPUI `cx.displays()`의 논리 작업 영역을 기준으로 처리합니다. 도메인의 `clamp_bounds_to_monitors`로 좌표를 보정한 뒤 `target_monitor_index`로 모니터를 골라 `WindowOptions.display_id`를 지정합니다. 목록이 비면 `platform`의 `active_monitors()`로 작업 영역을 조회해 좌표만 보정합니다.
 
@@ -195,6 +196,6 @@ PRAGMA user_version = 1;
 
 ## 6. 알려진 제약 및 후속 과제
 
-- **휴지통·내보내기 UI**: 소프트 삭제 복구·영구 삭제와 `.md` 내보내기는 저장소 계층에만 구현되어 있으며, 허브 창 진입점을 후속 추가합니다.
+- 메모 목록에서 삭제 직후 **실행 취소**를 지원합니다. 전체 휴지통 목록과 영구 삭제 UI, `.md` 내보내기 UI는 후속 과제입니다.
 - **Windows 실기 검증**: CI와 별도로 Windows에서 `HWND_TOPMOST`, `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `EnumDisplayMonitors`, Named Mutex 동작을 검증합니다. UI 검증은 [PR 템플릿의 Windows 실기 확인 항목](../.github/pull_request_template.md#windows-실기-확인)을 따릅니다.
 - **Windows 배포**: Windows 빌드에 [앱 아이콘](../packaging/icons/app.ico)을 포함합니다. `v*` 태그를 푸시하면 [릴리스 워크플로](../.github/workflows/release.yml)가 검증 후 포터블 ZIP과 SHA-256 체크섬을 GitHub Release에 첨부하고 변경 이력을 본문에 자동 게시합니다. 후속 과제는 [설치형 인스톨러(`.msi` 또는 NSIS `.exe`)](../packaging/README.md#3-설치형-인스톨러-msi--nsis-exe-후속-단계-확장-지점)와 [공개 배포용 코드 서명](../packaging/README.md#windows-코드-서명-및-smartscreen-정책)입니다.

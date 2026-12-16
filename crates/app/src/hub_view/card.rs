@@ -3,6 +3,7 @@
 use gpui_kit::component::{
     Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
+    tooltip::Tooltip,
 };
 use gpui_kit::{Div, SharedString, assets::IconName, div, prelude::*, px};
 use time::OffsetDateTime;
@@ -33,17 +34,28 @@ impl NoteHubView {
             .gap_1p5()
             .child(card_title(hub).min_w_0().truncate().child(note.title()))
             .when(pinned, |row| {
-                row.child(Icon::new(IconName::Pin).xsmall().text_color(hub.muted_text))
+                row.child(
+                    div()
+                        .id(SharedString::from(format!("pin-{}", note.id)))
+                        .tooltip(|window, cx| Tooltip::new("상단 고정됨").build(window, cx))
+                        .child(Icon::new(IconName::Pin).xsmall().text_color(hub.muted_text)),
+                )
             })
             .child(div().flex_1())
             .when(opened, |row| {
                 let indicator = open_indicator_on_hub(sticky.swatch, hub);
                 row.child(
                     div()
-                        .size(px(spacing::OPEN_DOT_SIZE))
-                        .rounded_full()
-                        .bg(indicator)
-                        .flex_shrink_0(),
+                        .id(SharedString::from(format!("open-{}", note.id)))
+                        .p_1()
+                        .flex_shrink_0()
+                        .tooltip(|window, cx| Tooltip::new("화면에 열려 있음").build(window, cx))
+                        .child(
+                            div()
+                                .size(px(spacing::OPEN_DOT_SIZE))
+                                .rounded_full()
+                                .bg(indicator),
+                        ),
                 )
             })
             .child(
@@ -86,6 +98,14 @@ impl NoteHubView {
                 card.child(
                     div().mt_1p5().flex().child(
                         caption()
+                            .id(SharedString::from(format!("checklist-{}", note.id)))
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(format!(
+                                    "체크리스트 {}/{} 완료",
+                                    stats.completed, stats.total
+                                ))
+                                .build(window, cx)
+                            })
                             .flex()
                             .items_center()
                             .gap_1()

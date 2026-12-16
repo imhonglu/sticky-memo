@@ -175,12 +175,24 @@ impl AppStore {
             cx.notify();
             return;
         }
+        self.last_deleted = Some(id);
         self.resolve(StoreErrorKind::Pin(id));
         if let Some(handle) = self.windows.remove_sticky(id) {
             // 삭제 버튼을 누른 창 자체의 이벤트 처리가 끝난 뒤 닫습니다.
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             });
+        }
+        cx.notify();
+    }
+
+    /// 마지막으로 삭제한 메모를 다시 열고 복원에 실패하면 재시도 대상을 유지합니다.
+    pub(crate) fn restore_last_deleted(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(id) = self.last_deleted else { return };
+        let result = self.catalog.restore(id);
+        if self.finish_note_action(id, NoteErrorAction::Restore, result.map(|_| ())) {
+            self.last_deleted = None;
+            self.open_sticky_window(id, cx);
         }
         cx.notify();
     }
