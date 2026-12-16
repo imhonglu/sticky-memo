@@ -24,10 +24,16 @@ pub(crate) fn sticky_icon_button(
 
 /// 메모의 삭제 버튼에 위험 색상을 적용합니다.
 pub(crate) fn sticky_danger_button(theme: &StickyThemeColors, cx: &App) -> ButtonCustomVariant {
-    danger_button(theme.muted_text, theme.danger, theme.danger_bg, cx)
+    danger_button(
+        theme.muted_text,
+        theme.danger,
+        theme.danger_bg,
+        theme.danger_active_bg,
+        cx,
+    )
 }
 
-/// 저장 오류를 재시도하는 버튼의 기본 상태에도 위험 색상을 적용합니다.
+/// 오류 재시도와 삭제 확인 버튼의 기본 상태에도 위험 색상을 적용합니다.
 pub(crate) fn sticky_error_action_button(
     theme: &StickyThemeColors,
     cx: &App,
@@ -35,19 +41,31 @@ pub(crate) fn sticky_error_action_button(
     ButtonCustomVariant::new(cx)
         .foreground(theme.danger)
         .hover_foreground(theme.danger)
-        .hover(theme.danger.opacity(0.14))
-        .active(theme.danger.opacity(0.22))
+        .hover(theme.danger_bg)
+        .active(theme.danger_active_bg)
 }
 
 /// 허브 카드의 삭제 버튼에 허브 테마의 위험 색상을 적용합니다.
 pub(crate) fn hub_danger_button(hub: &HubSurface, cx: &App) -> ButtonCustomVariant {
-    danger_button(hub.muted_text, hub.danger, hub.danger_bg, cx)
+    danger_button(
+        hub.muted_text,
+        hub.danger,
+        hub.danger_bg,
+        hub.danger_active_bg,
+        cx,
+    )
 }
 
-fn danger_button(foreground: Hsla, danger: Hsla, hover: Hsla, cx: &App) -> ButtonCustomVariant {
+fn danger_button(
+    foreground: Hsla,
+    danger: Hsla,
+    hover: Hsla,
+    active: Hsla,
+    cx: &App,
+) -> ButtonCustomVariant {
     ButtonCustomVariant::new(cx)
         .foreground(foreground)
         .hover_foreground(danger)
         .hover(hover)
-        .active(danger.opacity(0.18))
+        .active(active)
 }

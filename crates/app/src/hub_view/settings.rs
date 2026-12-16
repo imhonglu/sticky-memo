@@ -6,15 +6,15 @@ use gpui_kit::component::{
     popover::Popover,
     switch::Switch,
 };
-use gpui_kit::{Anchor, Div, FontWeight, assets::IconName, div, prelude::*, px};
+use gpui_kit::{Anchor, Div, assets::IconName, div, prelude::*, px};
 
 use sticky_memo_platform::HotkeyConfig;
 
-use super::{NoteHubView, caption, preview_text};
+use super::{NoteHubView, badge_pill, text_box};
 use crate::{
     app_state::AppStore,
     shortcuts::LocalShortcut,
-    theme::{HubSurface, radius},
+    theme::{HubSurface, layout, radius, space, typography},
 };
 
 impl NoteHubView {
@@ -30,11 +30,12 @@ impl NoteHubView {
         let hub = *hub;
         Popover::new("settings-popover")
             .anchor(Anchor::TopRight)
-            .rounded(px(radius::CARD))
+            .border_1()
             .border_color(hub.card_border)
             .bg(hub.card)
-            .p_3()
-            .w(px(264.0))
+            .rounded(px(radius::CARD))
+            .p(px(layout::POPOVER_PADDING))
+            .w(px(layout::SETTINGS_POPOVER_WIDTH))
             .trigger(trigger)
             .content(move |_, _, cx| {
                 let enabled = store.read(cx).auto_start_enabled();
@@ -51,28 +52,32 @@ impl NoteHubView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap(px(space::LG))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(
-                                preview_text(&hub)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(hub.text)
-                                    .child("시작 시 자동 실행"),
-                            )
+                            .child(text_box(typography::LABEL, hub.text).child("시작 시 자동 실행"))
                             .child(switch),
                     )
-                    .child(div().h(px(1.0)).w_full().bg(hub.card_border))
                     .child(
-                        caption()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hub.muted_text)
-                            .child("단축키"),
+                        div()
+                            .h(px(layout::DIVIDER_THICKNESS))
+                            .w_full()
+                            .bg(hub.card_border),
                     )
-                    .children(shortcut_rows(&hub))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(space::SM))
+                            .child(
+                                text_box(typography::CAPTION_STRONG, hub.muted_text)
+                                    .child("단축키"),
+                            )
+                            .children(shortcut_rows(&hub)),
+                    )
             })
     }
 }
@@ -93,15 +98,7 @@ fn shortcut_rows(hub: &HubSurface) -> [Div; 7] {
             .flex()
             .items_center()
             .justify_between()
-            .child(preview_text(hub).child(action))
-            .child(
-                caption()
-                    .rounded(px(radius::CONTROL))
-                    .bg(hub.badge_bg)
-                    .text_color(hub.badge_text)
-                    .px_1p5()
-                    .py_0p5()
-                    .child(keys),
-            )
+            .child(text_box(typography::BODY_SM, hub.secondary_text).child(action))
+            .child(badge_pill(hub).child(keys))
     })
 }

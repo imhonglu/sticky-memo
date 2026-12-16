@@ -66,7 +66,7 @@ mod tests {
     }
 
     #[test]
-    fn sticky_text_errors_and_swatch_controls_keep_contrast() {
+    fn sticky_text_and_swatch_controls_keep_contrast() {
         for color in StickyColor::ALL {
             let theme = sticky_theme(color);
             for bg in [theme.background, theme.header, theme.surface_subtle] {
@@ -74,14 +74,40 @@ mod tests {
                     assert_contrast(color, text, bg, 4.5);
                 }
             }
-            for bg in [theme.background, theme.header, theme.error_surface()] {
-                assert_contrast((color, "오류"), theme.danger, bg, 4.5);
-            }
-            let hover = theme.header.blend(theme.danger_bg);
-            assert_contrast((color, "삭제 호버"), theme.danger, hover, 3.5);
             assert_contrast((color, "스와치 체크"), theme.text, theme.swatch, 3.0);
             for bg in [theme.background, theme.header] {
                 assert_contrast((color, "스와치 링"), theme.text, bg, 3.0);
+            }
+        }
+    }
+
+    #[test]
+    fn sticky_errors_and_delete_actions_keep_contrast_in_every_state() {
+        for color in StickyColor::ALL {
+            let theme = sticky_theme(color);
+            let error = theme.error_surface();
+            for bg in [theme.background, theme.header, error] {
+                assert_contrast((color, "오류"), theme.danger, bg, 4.5);
+            }
+            for (state, tint) in [("호버", theme.danger_bg), ("활성", theme.danger_active_bg)] {
+                assert_contrast(
+                    (color, "재시도", state),
+                    theme.danger,
+                    error.blend(tint),
+                    4.5,
+                );
+                assert_contrast(
+                    (color, "삭제", state),
+                    theme.danger,
+                    theme.header.blend(tint),
+                    4.5,
+                );
+                assert_contrast(
+                    (color, "삭제 확인", state),
+                    theme.danger,
+                    theme.background.blend(tint),
+                    4.5,
+                );
             }
         }
     }
@@ -127,12 +153,13 @@ mod tests {
                 }
             }
             assert_contrast((dark, "스와치 링"), hub.text, hub.canvas, 3.0);
-            assert_contrast((dark, "배지"), hub.badge_text, hub.badge_bg, 4.5);
+            assert_contrast((dark, "배지"), hub.badge_text, hub.badge_bg, 7.0);
             for bg in [
                 hub.canvas,
                 hub.canvas.blend(hub.danger_bg),
                 hub.card,
                 hub.card_hover.blend(hub.danger_bg),
+                hub.card_hover.blend(hub.danger_active_bg),
             ] {
                 assert_contrast((dark, "오류·삭제"), hub.danger, bg, 4.5);
             }
