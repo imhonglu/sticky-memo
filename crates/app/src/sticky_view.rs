@@ -1,5 +1,6 @@
 //! 메모 창의 블록·원문 편집기, 저장 타이머를 조율합니다.
 
+mod attachments;
 mod color_popover;
 mod editor;
 mod format_bar;
@@ -13,7 +14,7 @@ use std::fmt;
 
 use gpui_kit::{
     Entity, FocusHandle, Subscription, Task, Window,
-    base::input::{Textarea, TextareaState},
+    base::input::{Paste, Textarea, TextareaState},
     div,
     prelude::*,
     px,
@@ -190,6 +191,11 @@ impl Render for StickyNoteView {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
+            .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                if this.try_paste_image(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(|this, _: &NewStickyNote, _, cx| this.new_note(cx)))
             .on_action(cx.listener(|this, _: &ShowNoteList, _, cx| this.open_note_list(cx)))
             .on_action(

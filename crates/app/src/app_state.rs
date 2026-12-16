@@ -172,6 +172,11 @@ impl AppStore {
             .filter(|path| !path.as_os_str().is_empty())
     }
 
+    /// 메모별 첨부 파일을 관리할 데이터 디렉터리를 반환합니다.
+    pub(crate) fn attachment_data_dir(&self) -> Option<&Path> {
+        self.data_dir()
+    }
+
     /// 시작 시 자동 실행 여부를 반환합니다.
     pub(crate) fn auto_start_enabled(&self) -> bool {
         self.auto_start_enabled

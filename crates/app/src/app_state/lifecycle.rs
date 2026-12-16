@@ -182,6 +182,11 @@ impl AppStore {
         if !self.finish_note_action(id, NoteErrorAction::Delete, result.map(|_| ())) {
             return false;
         }
+        if let Some(dir) = self.data_dir()
+            && let Err(error) = sticky_memo_storage::purge_note_attachments(dir, id)
+        {
+            tracing::warn!(%id, ?error, "영구 삭제한 메모의 첨부 디렉터리를 정리하지 못했습니다.");
+        }
         if self.last_deleted == Some(id) {
             self.last_deleted = None;
         }
@@ -276,24 +281,84 @@ impl AppStore {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::{env, fs, path::PathBuf};
 
     use time::UtcOffset;
 
     use sticky_memo_platform::{DesktopBridge, OsAutoStart};
-    use sticky_memo_storage::{SqliteNoteRepository, StorageError, StorageMode};
+    use sticky_memo_storage::{
+        AttachmentFormat, SqliteNoteRepository, StorageError, StorageMode,
+        resolve_note_attachment_path, save_note_attachment,
+    };
 
     use super::*;
 
     fn test_store() -> Result<AppStore, StorageError> {
-        Ok(AppStore::new(
+        Ok(store_with_repo(
             SqliteNoteRepository::open_in_memory()?,
-            StorageMode::Standard,
             PathBuf::new(),
+        ))
+    }
+
+    fn store_with_repo(repo: SqliteNoteRepository, db_path: PathBuf) -> AppStore {
+        AppStore::new(
+            repo,
+            StorageMode::Standard,
+            db_path,
             OsAutoStart::new("sticky-memo-test", PathBuf::new()),
             DesktopBridge::inactive(),
             UtcOffset::UTC,
-        ))
+        )
+    }
+
+    struct TestDataDir(PathBuf);
+
+    impl Drop for TestDataDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn store_in_temp_dir() -> anyhow::Result<(TestDataDir, AppStore)> {
+        let path = env::temp_dir().join(format!("sticky-memo-purge-{}", NoteId::new()));
+        fs::create_dir(&path)?;
+        let dir = TestDataDir(path);
+        let db_path = dir.0.join("sticky-memo.sqlite");
+        let store = store_with_repo(SqliteNoteRepository::open(&db_path)?, db_path);
+        Ok((dir, store))
+    }
+
+    #[test]
+    fn only_successful_purge_removes_the_note_attachment_directory() -> anyhow::Result<()> {
+        let (_dir, mut store) = store_in_temp_dir()?;
+        let note = Note::new("", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
+        let data = store.attachment_data_dir().unwrap();
+        let src = save_note_attachment(data, note.id, AttachmentFormat::Png, b"\x89PNG\r\n\x1a\n")?;
+        let file = resolve_note_attachment_path(data, note.id, &src).unwrap();
+
+        assert!(!store.purge_empty_note(note.id));
+        assert!(file.is_file());
+        store.catalog.create(&note)?;
+        assert!(store.purge_empty_note(note.id));
+        assert!(!file.parent().unwrap().exists());
+        Ok(())
+    }
+
+    #[test]
+    fn attachment_cleanup_failure_does_not_undo_purge() -> anyhow::Result<()> {
+        let (dir, mut store) = store_in_temp_dir()?;
+        let note = Note::new("", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
+        let id = store.catalog.create(&note)?;
+        let attachments = dir.0.join("attachments");
+        fs::create_dir(&attachments)?;
+        // 디렉터리 대신 일반 파일이 있으면 권한 설정과 무관하게 정리가 실패합니다.
+        let file = attachments.join(id.to_string());
+        fs::write(&file, b"keep")?;
+        assert!(store.purge_empty_note(id));
+        store.catalog.reload()?;
+        assert!(store.note(id).is_none());
+        assert!(file.is_file());
+        Ok(())
     }
 
     #[test]

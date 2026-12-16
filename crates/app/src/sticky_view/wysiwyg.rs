@@ -34,7 +34,7 @@ pub(super) struct WysiwygEditor {
     task_block: Option<usize>,
 }
 
-// 구분선과 이미지는 별도의 본문이 없어 활성화한 동안만 마크다운 기호까지 편집합니다.
+// 별도의 본문이 없는 블록은 마크다운 기호까지 직렬화합니다.
 fn input_text(block: &MarkdownBlock) -> Cow<'_, str> {
     block.text().map_or_else(
         || Cow::Owned(serialize_blocks(slice::from_ref(block))),
@@ -110,6 +110,55 @@ fn change_block(
     target
 }
 
+fn insert_image_block(
+    blocks: &mut Vec<MarkdownBlock>,
+    active: usize,
+    alt: &str,
+    src: String,
+) -> usize {
+    let image = MarkdownBlock::Image {
+        alt: alt.to_owned(),
+        src,
+    };
+    let empty_paragraph = |block: &MarkdownBlock| matches!(block, MarkdownBlock::Paragraph { text } if text.is_empty());
+    let next = if blocks.get(active).is_some_and(empty_paragraph) {
+        blocks[active] = image;
+        active + 1
+    } else {
+        blocks.insert(active + 1, image);
+        active + 2
+    };
+    if !blocks.get(next).is_some_and(empty_paragraph) {
+        blocks.insert(
+            next,
+            MarkdownBlock::Paragraph {
+                text: String::new(),
+            },
+        );
+    }
+    next
+}
+
+fn remove_block_at(blocks: &mut Vec<MarkdownBlock>, index: usize, active: usize) -> usize {
+    if index >= blocks.len() {
+        return active;
+    }
+    blocks.remove(index);
+    if !blocks
+        .iter()
+        .any(|block| matches!(block, MarkdownBlock::Paragraph { .. }))
+    {
+        blocks.push(MarkdownBlock::Paragraph {
+            text: String::new(),
+        });
+    }
+    if index < active {
+        active - 1
+    } else {
+        active.min(blocks.len() - 1)
+    }
+}
+
 fn navigate(
     blocks: &mut Vec<MarkdownBlock>,
     index: usize,
@@ -124,11 +173,16 @@ fn navigate(
     let text = input_text(blocks.get(index)?);
     match key {
         "backspace" if cursor == 0 => handle_backspace_at_start(blocks, index),
-        "up" if index > 0 && !text.get(..cursor)?.contains('\n') => {
-            Some((index - 1, input_text(&blocks[index - 1]).len()))
+        "up" if !text.get(..cursor)?.contains('\n') => {
+            let prev = blocks[..index]
+                .iter()
+                .rposition(|block| !matches!(block, MarkdownBlock::Image { .. }))?;
+            Some((prev, input_text(&blocks[prev]).len()))
         }
-        "down" if index + 1 < blocks.len() && !text.get(cursor..)?.contains('\n') => {
-            Some((index + 1, 0))
+        "down" if !text.get(cursor..)?.contains('\n') => {
+            let next = (index + 1..blocks.len())
+                .find(|&i| !matches!(blocks[i], MarkdownBlock::Image { .. }))?;
+            Some((next, 0))
         }
         _ => None,
     }
@@ -206,9 +260,35 @@ impl WysiwygEditor {
         self.activate(index, 0, window, cx);
     }
 
-    fn activate(&mut self, index: usize, cursor: usize, window: &mut Window, cx: &mut App) {
+    pub(super) fn insert_image(
+        &mut self,
+        alt: &str,
+        src: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let next = insert_image_block(&mut self.blocks, self.active_block, alt, src);
+        self.activate(next, 0, window, cx);
+    }
+
+    pub(super) fn remove_block(&mut self, index: usize, window: &mut Window, cx: &mut App) {
+        let next = remove_block_at(&mut self.blocks, index, self.active_block);
+        let cursor = self.block_input.read(cx).cursor();
+        self.activate(next, cursor, window, cx);
+    }
+
+    fn activate(&mut self, mut index: usize, cursor: usize, window: &mut Window, cx: &mut App) {
         if self.block_input.read(cx).is_composing() {
             return;
+        }
+        // 이미지로 끝나는 원문을 열거나 붙여넣어도 입력기는 카드 아래에 유지합니다.
+        while matches!(self.blocks.get(index), Some(MarkdownBlock::Image { .. })) {
+            index += 1;
+        }
+        if index == self.blocks.len() {
+            self.blocks.push(MarkdownBlock::Paragraph {
+                text: String::new(),
+            });
         }
         let moved = self.active_block != index;
         self.active_block = index;
@@ -236,7 +316,7 @@ impl WysiwygEditor {
 }
 
 impl StickyNoteView {
-    fn blocks_changed(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    pub(super) fn blocks_changed(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.wysiwyg.edited = true;
         self.wysiwyg.task_block = None;
         if matches!(self.action_error, Some(ActionError::Task(_))) {
@@ -268,6 +348,21 @@ impl StickyNoteView {
         }
         let editor = &mut self.wysiwyg;
         let input = editor.block_input.read(cx);
+        if key == "backspace"
+            && !input.is_composing()
+            && input.selected_range() == (0..0)
+            && matches!(
+                editor.blocks[editor.active_block],
+                MarkdownBlock::Paragraph { .. }
+            )
+            && let Some(prev) = editor.active_block.checked_sub(1)
+            && let MarkdownBlock::Image { src, .. } = &editor.blocks[prev]
+        {
+            let src = src.clone();
+            self.remove_image_block(prev, &src, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if let Some((index, cursor)) = navigate(
             &mut editor.blocks,
             editor.active_block,
@@ -465,17 +560,6 @@ impl StickyNoteView {
                 MarkdownBlock::Divider => content
                     .py(px(space::MD_PLUS))
                     .child(div().h(px(layout::DIVIDER_THICKNESS)).bg(style.border())),
-                MarkdownBlock::Image { alt, src } => content
-                    .rounded(px(radius::SURFACE))
-                    .p(px(space::MD))
-                    .bg(style.code_background())
-                    .child(div().truncate().child(format!("이미지 · {alt}")))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_color(style.muted_foreground())
-                            .child(src.clone()),
-                    ),
                 MarkdownBlock::CodeBlock { code, .. } => content.child(code.clone()),
                 MarkdownBlock::Raw { markdown } => content.child(
                     TextView::markdown(("raw", index), markdown.clone())
@@ -551,13 +635,23 @@ impl StickyNoteView {
                     }
                 }),
             )
-            .children(
-                editor
-                    .blocks
-                    .iter()
-                    .enumerate()
-                    .map(|(index, block)| self.block_row(index, block, size, &markdown, cx)),
-            )
+            .children(editor.blocks.iter().enumerate().map(|(index, block)| {
+                match block {
+                    MarkdownBlock::Image { alt, src } => div()
+                            .flex_shrink_0()
+                            .rounded(px(radius::CARD))
+                            .border_1()
+                            .border_color(theme.border)
+                            // 마크다운 스타일에서 종이의 surface_subtle 색상을 가져옵니다.
+                            .bg(markdown.code_background())
+                            .overflow_hidden()
+                            .child(self.render_image_block(index, alt, src, theme, cx))
+                            .into_any_element(),
+                    _ => self
+                        .block_row(index, block, size, &markdown, cx)
+                        .into_any_element(),
+                }
+            }))
             .child(
                 div()
                     .id("block-end")
@@ -575,6 +669,56 @@ mod tests {
     use sticky_memo_domain::{InlineFormat, StickyColor, toggle_inline_format};
 
     use super::*;
+
+    const SRC: &str = "sticky-attachment://photo.png";
+
+    #[test]
+    fn image_replaces_empty_paragraph_and_leaves_a_typing_line() {
+        let mut blocks = parse_blocks("");
+        let next = insert_image_block(&mut blocks, 0, "사진", SRC.into());
+        assert_eq!(next, 1);
+        assert_eq!(blocks, parse_blocks(&format!("![사진]({SRC})\n")));
+    }
+
+    #[test]
+    fn image_follows_active_block_and_preserves_surrounding_text() {
+        for body in ["# 제목\n뒤", "# 제목\n\n뒤"] {
+            let mut blocks = parse_blocks(body);
+            let next = insert_image_block(&mut blocks, 0, "사진", SRC.into());
+            assert_eq!(next, 2);
+            assert_eq!(
+                blocks,
+                parse_blocks(&format!("# 제목\n![사진]({SRC})\n\n뒤"))
+            );
+        }
+    }
+
+    #[test]
+    fn removing_an_image_keeps_an_editable_paragraph() {
+        let mut blocks = parse_blocks(&format!("![사진]({SRC})"));
+        assert_eq!(remove_block_at(&mut blocks, 0, 0), 0);
+        assert_eq!(blocks, parse_blocks(""));
+
+        let mut blocks = parse_blocks(&format!("# 제목\n![사진]({SRC})"));
+        assert_eq!(remove_block_at(&mut blocks, 1, 0), 0);
+        assert_eq!(blocks, parse_blocks("# 제목\n"));
+    }
+
+    #[test]
+    fn removing_one_image_preserves_the_other_reference_and_active_text() {
+        let mut blocks = parse_blocks(&format!("![앞]({SRC})\n본문\n![뒤]({SRC})"));
+        assert_eq!(remove_block_at(&mut blocks, 0, 1), 0);
+        assert_eq!(serialize_blocks(&blocks), format!("본문\n![뒤]({SRC})"));
+        assert_eq!(remove_block_at(&mut blocks, 1, 0), 0);
+        assert_eq!(blocks, parse_blocks("본문"));
+    }
+
+    #[test]
+    fn arrows_skip_image_cards_in_both_directions() {
+        let mut blocks = parse_blocks(&format!("앞\n![사진]({SRC})\n![그림]({SRC})\n뒤"));
+        assert_eq!(navigate(&mut blocks, 0, "down", 3..3, false), Some((3, 0)));
+        assert_eq!(navigate(&mut blocks, 3, "up", 0..0, false), Some((0, 3)));
+    }
 
     #[test]
     fn composing_only_updates_text_and_never_navigates() {

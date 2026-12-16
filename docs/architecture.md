@@ -77,6 +77,7 @@ flowchart TD
 | `hub_view.rs`, `hub_view/{toolbar,settings,card,feedback}.rs` | 허브 창(`NoteHubView`)에서 메모 목록의 타이틀바·검색·필터, 설정 팝오버, 메모 카드, 오류·실행 취소 배너와 빈 상태를 표시합니다. `settings.rs`는 `시작 시 자동 실행` 스위치와 단축키 요약을 담당합니다. |
 | `sticky_view.rs`, `sticky_view/{editor,persistence,save}.rs` | 스티키 창의 위지윅·원문 편집 전환과 저장·닫기 수명 주기를 조율하고 `EditorSaveState`로 저장과 닫기를 구분합니다. |
 | [sticky_view/wysiwyg.rs](../crates/app/src/sticky_view/wysiwyg.rs) | `WysiwygEditor`가 활성 블록에 입력기 하나를 재사용하고 나머지 블록은 서식을 적용해 표시합니다. 블록 이동과 체크박스 클릭을 처리합니다. |
+| [sticky_view/attachments.rs](../crates/app/src/sticky_view/attachments.rs) | `Paste` 액션을 가로채 클립보드에 텍스트와 이미지가 함께 있으면 텍스트 붙여넣기를 우선합니다. 이미지만 있으면 첨부 파일로 저장하고 반환된 URI를 마크다운 이미지 블록에 삽입합니다. 위지윅 모드에서는 검증된 로컬 첨부 경로의 이미지를 `img()`로 본문에 인라인으로 표시합니다. |
 | [sticky_view/format_bar.rs](../crates/app/src/sticky_view/format_bar.rs) | 하단 서식 바에서 인라인 서식과 원문 전환을 편집기에 연결하고 글꼴 선택과 크기 변경을 공유 `AppStore`에 전달합니다. |
 | `sticky_view/color_popover.rs` | 색상 선택 팝오버에서 내장색·프리셋 선택, 프리셋 추가·수정·삭제와 실시간 미리보기를 처리합니다. |
 | `sticky_view/{header,status}.rs` | 타이틀바와 삭제 확인 팝오버를 렌더링하고 상태바에 체크리스트 진행률과 저장·작업 오류를 표시합니다. |
@@ -146,6 +147,15 @@ sequenceDiagram
 `recovery.rs`의 복구 계약에 따라 `save_unsaved_recovery`는 메모 ID별로 변경 사항을 필드 단위로 병합합니다. 새 항목에 없는 필드는 기존 미복구 값을 유지합니다. 임시 파일을 동기화한 뒤 `unsaved-recovery.json`을 원자적으로 교체합니다.
 
 `apply_unsaved_recovery`는 기준 본문이 일치하거나 창 위치·크기만 바뀐 경우 활성 메모에 변경을 적용하고 닫힌 스티키 창을 다시 엽니다. 본문이 충돌하면 원본을 유지하고 편집 내용을 복구본에 저장합니다. 원본이 삭제되었거나 누락된 경우에는 비어 있지 않은 본문만 보존합니다. 같은 변경에는 동일한 복구본 ID를 사용해 재시도 시 중복 생성을 방지합니다. 복구 실패 후 남은 항목을 다시 기록하는 데도 실패하면 복구 오류와 재기록 오류를 모두 보존합니다. 처리가 끝난 파일은 삭제하고 손상되었거나 지원하지 않는 버전의 파일은 격리합니다.
+
+### 메모별 이미지 첨부 파일
+
+[`crates/storage/src/attachments.rs`](../crates/storage/src/attachments.rs)는 이미지 데이터를 메모별 디렉터리에 저장하고 본문에서 참조할 URI를 반환합니다.
+
+- `save_note_attachment`는 빈 데이터와 20 MiB를 초과하는 이미지를 거부합니다. 헤더의 매직 바이트로 PNG·JPEG·GIF·WebP·BMP·TIFF를 판별하고, 선언한 형식과 다르면 실제 헤더에 맞춰 확장자를 정합니다. 형식을 판별할 수 없으면 저장을 거부합니다.
+- 같은 디렉터리에 임시 파일을 쓰고 동기화한 뒤 이름을 변경해 `<data_dir>/attachments/<note_id>/<uuid>.<ext>`에 원자적으로 저장합니다.
+- `resolve_note_attachment_path`는 `sticky-attachment://` 뒤에 최대 128바이트의 단일 파일명만 허용합니다. 확장자 앞에는 ASCII 영숫자와 `-`·`_`만 허용하고 확장자는 `png`·`jpg`·`jpeg`·`gif`·`webp`·`bmp`·`tiff`로 제한합니다. 파일 존재 여부와 심볼릭 링크는 확인하지 않습니다.
+- `delete_note_attachment`는 파일을 삭제한 뒤 메모별 디렉터리가 비면 제거를 시도합니다. `purge_note_attachments`는 해당 메모의 첨부 디렉터리와 파일을 모두 삭제하며 디렉터리가 이미 없어도 성공합니다. 메모를 영구 삭제할 때 이 함수를 호출해 남은 첨부 디렉터리를 함께 정리합니다.
 
 ### 연결과 마이그레이션
 
