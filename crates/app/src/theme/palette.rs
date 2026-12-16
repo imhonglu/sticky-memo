@@ -4,14 +4,33 @@ use gpui_kit::{Hsla, hsla, rgb};
 
 use sticky_memo_domain::StickyColor;
 
-/// 위험 동작의 기본색과 배경색, 경계선 색상을 구성합니다.
-fn danger_colors(is_dark: bool) -> (Hsla, Hsla, Hsla) {
-    let (red, fill, border) = if is_dark {
-        (palette_color(0xF8_71_71), 0.14, 0.30)
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DangerColors {
+    foreground: Hsla,
+    bg: Hsla,
+    active_bg: Hsla,
+    border: Hsla,
+}
+
+/// 허브와 종이에서 같은 명도 모드에 동일한 위험 색상을 사용합니다.
+fn danger_colors(is_dark: bool) -> DangerColors {
+    if is_dark {
+        let tint = palette_color(0xF8_71_71);
+        DangerColors {
+            foreground: palette_color(0xFC_A5_A5),
+            bg: tint.opacity(0.14),
+            active_bg: tint.opacity(0.18),
+            border: tint.opacity(0.30),
+        }
     } else {
-        (palette_color(0xB9_1C_1C), 0.08, 0.24)
-    };
-    (red, red.opacity(fill), red.opacity(border))
+        let tint = palette_color(0xB9_1C_1C);
+        DangerColors {
+            foreground: palette_color(0x99_1B_1B),
+            bg: tint.opacity(0.08),
+            active_bg: tint.opacity(0.14),
+            border: tint.opacity(0.24),
+        }
+    }
 }
 
 /// 허브 창의 캔버스, 카드, 배지와 오류 상태에 사용할 색상을 정의합니다.
@@ -29,12 +48,13 @@ pub(crate) struct HubSurface {
     pub(crate) muted_text: Hsla,
     pub(crate) danger: Hsla,
     pub(crate) danger_bg: Hsla,
+    pub(super) danger_active_bg: Hsla,
     pub(crate) danger_border: Hsla,
 }
 
 /// 허브 창의 시스템 외관에 맞춰 표면별 색상을 구성합니다.
 pub(crate) fn hub_surface(is_dark: bool) -> HubSurface {
-    let (danger, danger_bg, danger_border) = danger_colors(is_dark);
+    let danger = danger_colors(is_dark);
     if is_dark {
         HubSurface {
             canvas: palette_color(0x1C_1C_1E),
@@ -47,9 +67,10 @@ pub(crate) fn hub_surface(is_dark: bool) -> HubSurface {
             text: palette_color(0xF4_F4_F5),
             secondary_text: palette_color(0xC8_C8_D0),
             muted_text: palette_color(0x98_98_A2),
-            danger: palette_color(0xFC_A5_A5),
-            danger_bg,
-            danger_border,
+            danger: danger.foreground,
+            danger_bg: danger.bg,
+            danger_active_bg: danger.active_bg,
+            danger_border: danger.border,
         }
     } else {
         HubSurface {
@@ -63,9 +84,10 @@ pub(crate) fn hub_surface(is_dark: bool) -> HubSurface {
             text: palette_color(0x18_18_1B),
             secondary_text: palette_color(0x4B_4B_53),
             muted_text: palette_color(0x66_66_70),
-            danger,
-            danger_bg,
-            danger_border,
+            danger: danger.foreground,
+            danger_bg: danger.bg,
+            danger_active_bg: danger.active_bg,
+            danger_border: danger.border,
         }
     }
 }
@@ -84,6 +106,7 @@ pub(crate) struct StickyThemeColors {
     pub(super) selection: Hsla,
     pub(crate) danger: Hsla,
     pub(super) danger_bg: Hsla,
+    pub(super) danger_active_bg: Hsla,
     pub(crate) danger_border: Hsla,
     pub(super) quote_border: Hsla,
     pub(crate) swatch: Hsla,
@@ -96,7 +119,7 @@ pub(crate) struct StickyThemeColors {
 impl StickyThemeColors {
     /// 오류 상태바에 바로 적용할 불투명 배경색을 반환합니다.
     pub(crate) fn error_surface(&self) -> Hsla {
-        // Graphite 본문 위에 14% 빨강을 합성하면 대비가 4.14:1이므로 더 어두운 헤더를 사용합니다.
+        // Graphite는 더 어두운 헤더에 합성해 버튼 활성 상태에서도 대비를 확보합니다.
         let base = if self.is_dark {
             self.header
         } else {
@@ -214,15 +237,16 @@ pub(crate) fn sticky_theme(color: StickyColor) -> StickyThemeColors {
         (text, 0.06, 0.12, 0.18)
     };
     let link = palette_color(if is_dark { 0x76_B5_FF } else { 0x1D_4E_D8 });
-    let (danger, danger_bg, danger_border) = danger_colors(is_dark);
+    let danger = danger_colors(is_dark);
     StickyThemeColors {
         is_dark,
         link,
         link_hover: palette_color(if is_dark { 0x93_C5_FD } else { 0x1E_40_AF }),
         selection: link.opacity(if is_dark { 0.30 } else { 0.20 }),
-        danger,
-        danger_bg,
-        danger_border,
+        danger: danger.foreground,
+        danger_bg: danger.bg,
+        danger_active_bg: danger.active_bg,
+        danger_border: danger.border,
         quote_border: muted_text.opacity(if is_dark { 0.65 } else { 0.55 }),
         hover: overlay.opacity(hover),
         active: overlay.opacity(active),
@@ -286,26 +310,32 @@ mod tests {
     }
 
     #[test]
-    fn error_surfaces_preserve_the_specified_tints() {
+    fn hub_and_papers_share_danger_colors_by_tone() {
         for color in StickyColor::ALL {
             let theme = sticky_theme(color);
             let dark = color == StickyColor::Graphite;
             let hub = hub_surface(dark);
-            let (red, fill, border, base) = if dark {
-                (palette_color(0xF8_71_71), 0.14, 0.30, theme.header)
+            let (tint, fill, active, border, base) = if dark {
+                assert_eq!(theme.danger, palette_color(0xFC_A5_A5));
+                (palette_color(0xF8_71_71), 0.14, 0.18, 0.30, theme.header)
             } else {
-                (palette_color(0xB9_1C_1C), 0.08, 0.24, theme.background)
+                assert_eq!(theme.danger, palette_color(0x99_1B_1B));
+                (
+                    palette_color(0xB9_1C_1C),
+                    0.08,
+                    0.14,
+                    0.24,
+                    theme.background,
+                )
             };
-            assert_eq!(theme.danger, red);
-            assert_eq!(theme.danger_bg, red.opacity(fill));
-            assert_eq!(theme.danger_border, red.opacity(border));
+            assert_eq!(theme.danger_bg, tint.opacity(fill));
+            assert_eq!(theme.danger_active_bg, tint.opacity(active));
+            assert_eq!(theme.danger_border, tint.opacity(border));
             assert_eq!(theme.error_surface(), base.blend(theme.danger_bg));
+            assert_eq!(hub.danger, theme.danger);
             assert_eq!(hub.danger_bg, theme.danger_bg);
+            assert_eq!(hub.danger_active_bg, theme.danger_active_bg);
             assert_eq!(hub.danger_border, theme.danger_border);
-            assert_eq!(
-                hub.danger,
-                if dark { palette_color(0xFC_A5_A5) } else { red }
-            );
         }
     }
 
@@ -326,6 +356,7 @@ mod tests {
                 t.selection,
                 t.danger,
                 t.danger_bg,
+                t.danger_active_bg,
                 t.danger_border,
                 t.quote_border,
                 t.swatch,

@@ -8,9 +8,15 @@ use sticky_memo_domain::{
 };
 use sticky_memo_platform::active_monitors;
 
+use crate::theme::layout::{
+    HUB_DEFAULT_HEIGHT, HUB_DEFAULT_WIDTH, HUB_MIN_HEIGHT, HUB_MIN_WIDTH, WINDOW_CASCADE_ORIGIN,
+    WINDOW_CASCADE_SLOTS, WINDOW_CASCADE_STEP,
+};
+
 /// 열린 창과 생성 중인 창의 수에 따라 새 메모의 시작 좌표를 엇갈리게 배치합니다.
 pub(super) fn next_position(count: usize) -> f32 {
-    100.0 + 24.0 * f32::from(u8::try_from(count % 10).unwrap_or_default())
+    let slot = u8::try_from(count % WINDOW_CASCADE_SLOTS).unwrap_or_default();
+    WINDOW_CASCADE_ORIGIN + WINDOW_CASCADE_STEP * f32::from(slot)
 }
 
 /// 위치 보정에 사용할 주 모니터를 맨 앞에 두고 나머지 모니터의 순서를 유지합니다.
@@ -77,10 +83,10 @@ pub(super) fn hub_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(gpui_kit::WindowBounds::centered(
             None,
-            size(px(380.0), px(580.0)),
+            size(px(HUB_DEFAULT_WIDTH), px(HUB_DEFAULT_HEIGHT)),
             cx,
         )),
-        window_min_size: Some(size(px(320.0), px(400.0))),
+        window_min_size: Some(size(px(HUB_MIN_WIDTH), px(HUB_MIN_HEIGHT))),
         ..TitleBar::window_options()
     }
 }
@@ -103,10 +109,13 @@ mod tests {
     };
 
     #[test]
-    fn new_note_positions_repeat_after_ten_windows() {
-        assert_eq!(next_position(0), 100.0);
-        assert_eq!(next_position(2), 148.0);
-        assert_eq!(next_position(10), 100.0);
+    fn new_note_positions_repeat_after_all_cascade_slots() {
+        assert_eq!(next_position(0), WINDOW_CASCADE_ORIGIN);
+        assert_eq!(
+            next_position(2),
+            WINDOW_CASCADE_ORIGIN + 2.0 * WINDOW_CASCADE_STEP
+        );
+        assert_eq!(next_position(WINDOW_CASCADE_SLOTS), WINDOW_CASCADE_ORIGIN);
     }
 
     #[test]

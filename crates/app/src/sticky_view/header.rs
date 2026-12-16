@@ -14,8 +14,8 @@ use super::StickyNoteView;
 use crate::{
     shortcuts::LocalShortcut,
     theme::{
-        self, StickyThemeColors, radius, spacing, sticky_danger_button, sticky_error_action_button,
-        sticky_icon_button, sticky_theme, typography,
+        self, StickyThemeColors, layout, radius, space, sticky_danger_button,
+        sticky_error_action_button, sticky_icon_button, sticky_theme, typography,
     },
 };
 
@@ -31,7 +31,7 @@ impl StickyNoteView {
             .tooltip("메모 색상")
             .child(
                 div()
-                    .size(px(spacing::SWATCH_COMPACT))
+                    .size(px(layout::SWATCH_COMPACT))
                     .rounded_full()
                     .border_1()
                     .border_color(theme.muted_text)
@@ -39,25 +39,26 @@ impl StickyNoteView {
             );
         let view = cx.weak_entity();
         let ring = theme.text;
-        let hover_ring = theme.muted_text.opacity(0.6);
+        let hover_ring = theme.muted_text.opacity(layout::SWATCH_HOVER_RING_OPACITY);
         Popover::new("color-popover")
             .anchor(Anchor::TopRight)
-            .rounded(px(radius::CARD))
+            .border_1()
             .border_color(theme.border)
             .bg(theme.background)
-            .p_2()
+            .rounded(px(radius::CARD))
+            .p(px(layout::POPOVER_COMPACT_PADDING))
             .trigger(trigger)
             .content(move |_, _, cx| {
                 div()
                     .flex()
                     .items_center()
-                    .gap_1()
+                    .gap(px(space::XS))
                     .children(StickyColor::ALL.map(|color| {
                         let view = view.clone();
                         let option = sticky_theme(color);
                         let checked = color == selected;
                         let swatch = div()
-                            .size(px(spacing::SWATCH_POPOVER))
+                            .size(px(layout::SWATCH_POPOVER))
                             .rounded_full()
                             .border_1()
                             .border_color(option.border)
@@ -72,7 +73,7 @@ impl StickyNoteView {
                         div()
                             .id(color.as_str())
                             .flex_shrink_0()
-                            .p(px(2.0))
+                            .p(px(layout::SWATCH_RING_GAP))
                             .rounded_full()
                             .border_2()
                             .border_color(if checked { ring } else { transparent_black() })
@@ -105,10 +106,12 @@ impl StickyNoteView {
         let id = self.note_id;
         Popover::new("delete-popover")
             .anchor(Anchor::TopRight)
-            .rounded(px(radius::CARD))
+            .border_1()
             .border_color(theme.border)
             .bg(theme.background)
-            .p_2p5()
+            .rounded(px(radius::CARD))
+            .p(px(layout::POPOVER_PADDING))
+            .min_w(px(layout::CONFIRM_POPOVER_MIN_WIDTH))
             .trigger(trigger)
             .content(move |_, _, cx| {
                 let cancel = Button::new("cancel-delete")
@@ -122,6 +125,8 @@ impl StickyNoteView {
                     .xsmall()
                     .rounded(px(radius::CONTROL))
                     .custom(sticky_error_action_button(&theme, cx))
+                    .border_1()
+                    .border_color(theme.danger_border)
                     .label("삭제")
                     .on_click(cx.listener(move |state, _, window, cx| {
                         state.dismiss(window, cx);
@@ -134,16 +139,20 @@ impl StickyNoteView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .text_size(px(typography::CAPTION_SIZE))
-                    .line_height(px(typography::CAPTION_LINE_HEIGHT))
-                    .text_color(theme.text)
-                    .child("이 메모를 삭제할까요?")
+                    .gap(px(space::MD))
+                    .child(
+                        div()
+                            .text_size(px(typography::LABEL.size))
+                            .line_height(px(typography::LABEL.line_height))
+                            .font_weight(typography::LABEL.weight)
+                            .text_color(theme.text)
+                            .child("이 메모를 삭제할까요?"),
+                    )
                     .child(
                         div()
                             .flex()
                             .justify_end()
-                            .gap_1()
+                            .gap(px(space::XS))
                             .child(cancel)
                             .child(confirm),
                     )
@@ -164,36 +173,32 @@ impl StickyNoteView {
                 .rounded(px(radius::CONTROL))
                 .custom(sticky_icon_button(theme, active, cx))
         };
+        let (pin_icon, pin_label) = if pinned {
+            (IconName::Pin, "상단 고정 해제")
+        } else {
+            (IconName::PinOff, "상단 고정")
+        };
         let pin = button("pin", pinned)
             .selected(pinned)
             .toggled(pinned)
-            .icon(if pinned {
-                IconName::Pin
-            } else {
-                IconName::PinOff
-            })
+            .icon(pin_icon)
             .tooltip(format!(
-                "{} ({})",
-                if pinned {
-                    "상단 고정 해제"
-                } else {
-                    "상단 고정"
-                },
+                "{pin_label} ({})",
                 LocalShortcut::ToggleAlwaysOnTop.label()
             ))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_pin(window, cx)));
         let previewing = self.preview_body.is_some();
+        let (preview_icon, preview_label) = if previewing {
+            (IconName::Pencil, "편집")
+        } else {
+            (IconName::Eye, "미리보기")
+        };
         let preview = button("preview", previewing)
             .selected(previewing)
             .toggled(previewing)
-            .icon(if previewing {
-                IconName::Pencil
-            } else {
-                IconName::Eye
-            })
+            .icon(preview_icon)
             .tooltip(format!(
-                "{} ({})",
-                if previewing { "편집" } else { "미리보기" },
+                "{preview_label} ({})",
                 LocalShortcut::TogglePreview.label()
             ))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_preview(window, cx)));
@@ -201,7 +206,7 @@ impl StickyNoteView {
         let note_actions = div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(space::XS))
             .occlude()
             .child(
                 button("new", false)
@@ -221,8 +226,8 @@ impl StickyNoteView {
         let tools = div()
             .flex()
             .items_center()
-            .gap_1()
-            .pr_2()
+            .gap(px(space::XS))
+            .pr(px(space::MD))
             .occlude()
             .child(Self::picker(color, theme, cx))
             .child(pin)
@@ -230,7 +235,13 @@ impl StickyNoteView {
             .child(self.delete_confirm(theme, cx));
         #[cfg(not(target_os = "macos"))]
         let tools = tools
-            .child(div().w(px(1.0)).h(px(14.0)).mx_0p5().bg(theme.border))
+            .child(
+                div()
+                    .w(px(layout::DIVIDER_THICKNESS))
+                    .h(px(layout::TITLE_BAR_DIVIDER_HEIGHT))
+                    .mx(px(space::XXS))
+                    .bg(theme.border),
+            )
             .child(
                 button("close", false)
                     .icon(IconName::WindowClose)
@@ -243,7 +254,7 @@ impl StickyNoteView {
             );
         TitleBar::new()
             .window_controls(false)
-            .when(cfg!(not(target_os = "macos")), Styled::pl_2)
+            .when(cfg!(not(target_os = "macos")), |bar| bar.pl(px(space::MD)))
             .bg(theme.header)
             .border_color(theme.border)
             .child(

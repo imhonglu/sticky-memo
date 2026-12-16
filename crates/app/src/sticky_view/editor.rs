@@ -16,7 +16,7 @@ use super::{
     save::{SaveScope, preview_target},
     status::ActionError,
 };
-use crate::{app_state::AppStore, theme::spacing};
+use crate::{app_state::AppStore, theme::layout};
 
 impl StickyNoteView {
     /// 메모별 편집기를 만들고 본문 변경 구독을 함께 반환합니다.
@@ -29,10 +29,10 @@ impl StickyNoteView {
         let editor = cx.new(|cx| {
             let mut editor = TextareaState::new(window, cx);
             editor.set_editor_paddings(Edges {
-                top: px(spacing::STICKY_BODY_Y),
-                right: px(spacing::STICKY_BODY_X),
-                bottom: px(spacing::STICKY_BODY_Y),
-                left: px(spacing::STICKY_BODY_X),
+                top: px(layout::STICKY_BODY_Y),
+                right: px(layout::STICKY_BODY_X),
+                bottom: px(layout::STICKY_BODY_Y),
+                left: px(layout::STICKY_BODY_X),
             });
             editor.on_context_menu(Rc::new(|_, capabilities, position, window, cx| {
                 let editable = !capabilities.is_disabled() && !capabilities.is_readonly();

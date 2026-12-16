@@ -4,12 +4,12 @@ use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
 };
-use gpui_kit::{Div, div, prelude::*, px};
+use gpui_kit::{Div, Hsla, div, prelude::*, px};
 
-use super::{NoteHubView, caption, card_title};
+use super::{NoteHubView, text_box};
 use crate::{
     app_state::AppStore,
-    theme::{HubSurface, radius},
+    theme::{HubSurface, layout, radius, space, typography},
 };
 
 /// 표시할 메모가 없는 이유를 구분합니다.
@@ -52,13 +52,24 @@ pub(super) fn banner_error(
     error.filter(|_| empty != Some(EmptyState::LoadFailed) || !is_catalog_load)
 }
 
+fn banner_frame(bg: Hsla, border: Hsla) -> Div {
+    div()
+        .rounded(px(radius::SURFACE))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .px(px(layout::BANNER_X))
+        .py(px(layout::BANNER_Y))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(space::XS))
+}
+
 impl NoteHubView {
-    fn reload_button(id: &'static str, hub: &HubSurface, cx: &Context<'_, Self>) -> Button {
+    fn reload_button(id: &'static str, cx: &Context<'_, Self>) -> Button {
         Button::new(id)
-            .xsmall()
-            .ghost()
             .rounded(px(radius::CONTROL))
-            .text_color(hub.danger)
             .label("다시 불러오기")
             .on_click(cx.listener(|this, _, _, cx| {
                 this.store.update(cx, AppStore::reload_notes);
@@ -72,21 +83,20 @@ impl NoteHubView {
         load_failed: bool,
         cx: &Context<'_, Self>,
     ) -> Div {
-        caption()
-            .bg(hub.danger_bg)
-            .border_1()
-            .border_color(hub.danger_border)
-            .rounded(px(radius::SURFACE))
-            .px_2p5()
-            .py_1p5()
-            .text_color(hub.danger)
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap_1()
-            .child(div().flex_1().min_w_0().child(error))
+        banner_frame(hub.danger_bg, hub.danger_border)
+            .child(
+                text_box(typography::CAPTION, hub.danger)
+                    .flex_1()
+                    .min_w_0()
+                    .child(error),
+            )
             .when(load_failed, |banner| {
-                banner.child(Self::reload_button("reload-notes", hub, cx))
+                banner.child(
+                    Self::reload_button("reload-notes", cx)
+                        .xsmall()
+                        .ghost()
+                        .text_color(hub.danger),
+                )
             })
             .child(
                 Button::new("dismiss-error")
@@ -102,19 +112,13 @@ impl NoteHubView {
 
     /// 마지막 메모 삭제를 실행 취소하거나 안내를 닫을 수 있도록 합니다.
     pub(super) fn undo_delete_banner(hub: &HubSurface, cx: &Context<'_, Self>) -> Div {
-        caption()
-            .bg(hub.card)
-            .border_1()
-            .border_color(hub.card_border)
-            .rounded(px(radius::SURFACE))
-            .px_2p5()
-            .py_1p5()
-            .text_color(hub.text)
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap_1()
-            .child(div().flex_1().min_w_0().child("메모를 삭제했습니다."))
+        banner_frame(hub.card, hub.card_border)
+            .child(
+                text_box(typography::CAPTION, hub.text)
+                    .flex_1()
+                    .min_w_0()
+                    .child("메모를 삭제했습니다."),
+            )
             .child(
                 Button::new("undo-delete")
                     .xsmall()
@@ -144,7 +148,9 @@ impl NoteHubView {
                 "메모 목록을 불러오지 못했습니다",
                 "잠시 후 다시 시도해 주세요.",
                 hub.danger,
-                Self::reload_button("reload-empty-notes", hub, cx),
+                Self::reload_button("reload-empty-notes", cx)
+                    .small()
+                    .secondary(),
             ),
             EmptyState::NoNotes => (
                 "아직 메모가 없습니다",
@@ -170,10 +176,10 @@ impl NoteHubView {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_2()
+            .gap(px(space::MD))
             .text_center()
-            .child(card_title(hub).child(title))
-            .child(caption().text_color(color).child(description))
+            .child(text_box(typography::TITLE, hub.text).child(title))
+            .child(text_box(typography::CAPTION, color).child(description))
             .child(button)
     }
 }

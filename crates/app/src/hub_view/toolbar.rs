@@ -6,15 +6,15 @@ use gpui_kit::component::{
     input::Input,
     tooltip::Tooltip,
 };
-use gpui_kit::{Div, FontWeight, Window, assets::IconName, div, prelude::*, px};
+use gpui_kit::{Div, Window, assets::IconName, div, prelude::*, px};
 
 use sticky_memo_domain::StickyColor;
 
-use super::{NoteHubView, caption};
+use super::{NoteHubView, text_box};
 use crate::{
     app_state::AppStore,
     shortcuts::LocalShortcut,
-    theme::{self, HubSurface, radius, spacing, sticky_theme, typography},
+    theme::{self, HubSurface, layout, radius, space, sticky_theme, typography},
 };
 
 impl NoteHubView {
@@ -35,12 +35,8 @@ impl NoteHubView {
             .bg(hub.canvas)
             .border_color(hub.card_border)
             .child(
-                div()
+                text_box(typography::TITLE, hub.text)
                     .min_w_0()
-                    .text_size(px(typography::TITLE_HUB_SIZE))
-                    .line_height(px(typography::TITLE_HUB_LINE_HEIGHT))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hub.text)
                     .truncate()
                     .child("Sticky Memo"),
             )
@@ -48,8 +44,8 @@ impl NoteHubView {
                 div()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .pr_3()
+                    .gap(px(space::XS))
+                    .pr(px(layout::HUB_BODY_X))
                     .occlude()
                     .child(self.settings_popover(hub))
                     .child(Self::new_button("new", cx)),
@@ -98,7 +94,7 @@ impl NoteHubView {
         div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(space::XS))
             .child(
                 Button::new("all")
                     .xsmall()
@@ -142,16 +138,20 @@ impl NoteHubView {
                         cx.theme().transparent
                     })
                     .when(!checked, |ring| {
-                        ring.hover(move |s| s.border_color(hub.muted_text.opacity(0.6)))
+                        ring.hover(move |s| {
+                            s.border_color(
+                                hub.muted_text.opacity(layout::SWATCH_HOVER_RING_OPACITY),
+                            )
+                        })
                     })
-                    .p(px(2.0))
+                    .p(px(layout::SWATCH_RING_GAP))
                     .cursor_pointer()
                     .tooltip(move |window, cx| {
                         Tooltip::new(theme::color_label(color)).build(window, cx)
                     })
                     .child(
                         div()
-                            .size(px(spacing::SWATCH_COMPACT))
+                            .size(px(layout::SWATCH_COMPACT))
                             .rounded_full()
                             .border_1()
                             .border_color(palette.border)
@@ -164,12 +164,11 @@ impl NoteHubView {
                     }))
             }))
             .child(
-                caption()
+                text_box(typography::CAPTION, hub.muted_text)
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_right()
-                    .text_color(hub.muted_text)
                     .child(count),
             )
     }

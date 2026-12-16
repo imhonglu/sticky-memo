@@ -10,11 +10,12 @@ use time::OffsetDateTime;
 
 use sticky_memo_domain::Note;
 
-use super::{NoteHubView, caption, card_title, preview_text};
+use super::{NoteHubView, badge_pill, text_box};
 use crate::{
     relative_time::format_relative_time,
     theme::{
-        self, HubSurface, hub_danger_button, open_indicator_on_hub, radius, spacing, sticky_theme,
+        self, HubSurface, hub_danger_button, layout, open_indicator_on_hub, radius, space,
+        sticky_theme, typography,
     },
 };
 
@@ -29,10 +30,15 @@ impl NoteHubView {
     ) -> Div {
         div()
             .flex()
-            .h_6()
+            .h(px(layout::HUB_CARD_HEADER_HEIGHT))
             .items_center()
-            .gap_1p5()
-            .child(card_title(hub).min_w_0().truncate().child(note.title()))
+            .gap(px(space::SM))
+            .child(
+                text_box(typography::TITLE, hub.text)
+                    .min_w_0()
+                    .truncate()
+                    .child(note.title()),
+            )
             .when(pinned, |row| {
                 row.child(
                     div()
@@ -47,21 +53,20 @@ impl NoteHubView {
                 row.child(
                     div()
                         .id(SharedString::from(format!("open-{}", note.id)))
-                        .p_1()
+                        .p(px(space::XS))
                         .flex_shrink_0()
                         .tooltip(|window, cx| Tooltip::new("화면에 열려 있음").build(window, cx))
                         .child(
                             div()
-                                .size(px(spacing::OPEN_DOT_SIZE))
+                                .size(px(layout::OPEN_DOT_SIZE))
                                 .rounded_full()
                                 .bg(indicator),
                         ),
                 )
             })
             .child(
-                caption()
+                text_box(typography::CAPTION, hub.muted_text)
                     .flex_shrink_0()
-                    .text_color(hub.muted_text)
                     .child(format_relative_time(note.updated_at, now)),
             )
     }
@@ -83,8 +88,8 @@ impl NoteHubView {
             .id("note-content")
             .flex_1()
             .min_w_0()
-            .px_3()
-            .py_2p5()
+            .px(px(layout::HUB_CARD_X))
+            .py(px(layout::HUB_CARD_Y))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.store
@@ -92,12 +97,17 @@ impl NoteHubView {
             }))
             .child(Self::card_heading(note, opened, pinned, now, &sticky, hub))
             .when(!preview.is_empty(), |card| {
-                card.child(preview_text(hub).mt_1().truncate().child(preview))
+                card.child(
+                    text_box(typography::BODY_SM, hub.secondary_text)
+                        .mt(px(space::XS))
+                        .truncate()
+                        .child(preview),
+                )
             })
             .when(stats.total > 0, |card| {
                 card.child(
-                    div().mt_1p5().flex().child(
-                        caption()
+                    div().mt(px(space::SM)).flex().child(
+                        badge_pill(hub)
                             .id(SharedString::from(format!("checklist-{}", note.id)))
                             .tooltip(move |window, cx| {
                                 Tooltip::new(format!(
@@ -108,12 +118,7 @@ impl NoteHubView {
                             })
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .bg(hub.badge_bg)
-                            .text_color(hub.badge_text)
-                            .rounded(px(radius::CONTROL))
-                            .px_1p5()
-                            .py_0p5()
+                            .gap(px(space::XS))
                             .child(Icon::new(IconName::Check).xsmall())
                             .child(format!("{}/{}", stats.completed, stats.total)),
                     ),
@@ -131,7 +136,7 @@ impl NoteHubView {
             }));
         div()
             .id(*note.id.as_uuid())
-            .mb_2()
+            .flex_shrink_0()
             .rounded(px(radius::CARD))
             .overflow_hidden()
             .border_1()
@@ -140,16 +145,17 @@ impl NoteHubView {
             .hover(move |s| s.bg(hub.card_hover).border_color(hub.card_hover_border))
             .child(
                 div()
-                    .h(px(spacing::HUB_CARD_BAR_HEIGHT))
+                    .h(px(layout::HUB_CARD_BAR_HEIGHT))
                     .w_full()
                     .bg(sticky.swatch),
             )
             .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .child(content)
-                    .child(div().pt_2p5().pr_2p5().child(delete)),
+                div().flex().items_start().child(content).child(
+                    div()
+                        .pt(px(layout::HUB_CARD_Y))
+                        .pr(px(layout::HUB_CARD_X))
+                        .child(delete),
+                ),
             )
     }
 }

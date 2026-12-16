@@ -12,7 +12,8 @@ use sticky_memo_domain::{ChecklistStats, StickyColor};
 use super::StickyNoteView;
 use crate::app_state::{COLOR_SAVE_ERROR, SAVE_ERROR};
 use crate::theme::{
-    StickyThemeColors, radius, spacing, sticky_error_action_button, sticky_icon_button, typography,
+    StickyThemeColors, layout, radius, space, sticky_error_action_button, sticky_icon_button,
+    typography,
 };
 
 /// 실패한 작업을 같은 설정으로 재시도하는 데 필요한 값을 보관합니다.
@@ -54,12 +55,13 @@ impl StickyNoteView {
             .flex()
             .flex_shrink_0()
             .items_center()
-            .gap_1()
+            .gap(px(space::XS))
             .border_t_1()
-            .px(px(spacing::STICKY_BODY_X))
-            .py_1p5()
-            .text_size(px(typography::CAPTION_SIZE))
-            .line_height(px(typography::CAPTION_LINE_HEIGHT))
+            .px(px(layout::STICKY_BODY_X))
+            .py(px(layout::STICKY_STATUS_Y))
+            .text_size(px(typography::CAPTION.size))
+            .line_height(px(typography::CAPTION.line_height))
+            .font_weight(typography::CAPTION.weight)
     }
 
     fn error_bar(
