@@ -1,4 +1,4 @@
-//! `SQLite` 행을 메모로 복원하고 저장 시각을 RFC 3339 형식으로 변환합니다.
+//! `SQLite` 행을 메모와 색상 프리셋으로 복원하고 저장 시각을 RFC 3339 형식으로 변환합니다.
 
 use rusqlite::{
     Row,
@@ -9,7 +9,7 @@ use time::{
     format_description::well_known::{Iso8601, Rfc3339},
 };
 
-use sticky_memo_domain::{Note, WindowBounds};
+use sticky_memo_domain::{CustomColorPreset, DomainError, Note, WindowBounds};
 
 use crate::error::StorageError;
 
@@ -52,6 +52,27 @@ fn read_text<'row, T>(
         FromSqlError::Utf8Error(err) => rusqlite::Error::Utf8Error(index, err),
         _ => err.into(),
     })
+}
+
+/// 프리셋 생성자가 상위 비트를 제거하기 전에 24비트 RGB 범위를 검증합니다.
+pub(super) fn checked_rgb(value: i64) -> Result<u32, DomainError> {
+    u32::try_from(value)
+        .ok()
+        .filter(|&rgb| rgb <= 0x00FF_FFFF)
+        .ok_or_else(|| DomainError::InvalidColor(value.to_string()))
+}
+
+/// 저장된 식별자, 이름, 배경색, 생성 시각을 검증해 색상 프리셋을 복원합니다.
+pub(super) fn read_color_preset(row: &Row<'_>) -> Result<CustomColorPreset, StorageError> {
+    let name = read_text(row, "name", ValueRef::as_str)?;
+    CustomColorPreset::with_id(
+        read_text(row, "id", ValueRef::as_str)?.parse()?,
+        name,
+        checked_rgb(row.get("background_rgb")?)?,
+        row.get("sort_order")?,
+        parse_timestamp(read_text(row, "created_at", ValueRef::as_str)?)?,
+    )
+    .map_err(|_| StorageError::Domain(DomainError::InvalidColor(name.to_owned())))
 }
 
 /// 조회하거나 변경한 행에서 메모를 복원합니다.

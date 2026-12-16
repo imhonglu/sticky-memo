@@ -11,7 +11,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use sticky_memo_domain::{Note, NoteId, NotePatch, StickyColor, WindowBounds};
+use sticky_memo_domain::{Note, NoteColor, NoteId, NotePatch, WindowBounds};
 
 use crate::{NoteRepository, StorageError};
 
@@ -296,7 +296,7 @@ fn apply_entry(
         report.skipped += 1;
         return Ok(());
     }
-    let color = active.map_or_else(StickyColor::default, |note| note.color);
+    let color = active.map_or_else(NoteColor::default, |note| note.color);
     let mut copy = Note::with_id(record.copy_id, body, color, now);
     if let Some(bounds) = entry.bounds {
         copy.bounds = bounds.sanitized();
@@ -358,7 +358,7 @@ fn write_recovery(data_dir: &Path, recovery: &RecoveryFile) -> io::Result<()> {
 mod tests {
     use rusqlite::Connection;
 
-    use sticky_memo_domain::NoteFilter;
+    use sticky_memo_domain::{NoteFilter, StickyColor};
 
     use super::*;
     use crate::{SqliteNoteRepository, test_temp_dir::TestTempDir};
