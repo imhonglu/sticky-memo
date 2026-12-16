@@ -18,16 +18,19 @@
 
 ## 2. 포터블 `.zip` 배포 및 GitHub Release
 
-[`release.yml`](../.github/workflows/release.yml)은 `v*` 태그를 푸시하면 두 작업으로 나누어 GitHub Release에 자동 게시합니다. 게시 작업에만 쓰기 권한을 부여해 [워크플로 권한](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)을 최소화합니다.
+공개 저장소의 [릴리스 워크플로](../.github/workflows/release.yml)는 `v*` 태그를 푸시하면 다음 두 작업을 거쳐 GitHub Release에 게시합니다. [워크플로 쓰기 권한](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)은 게시 작업에만 부여합니다.
 
 1. `build-windows`(`contents: read`)는 태그가 `v`로 시작하는 SemVer 형식인지, `v`를 뺀 버전이 루트 `Cargo.toml`의 `workspace.package.version`과 완전히 일치하는지 확인합니다. 태그가 가리키는 커밋이 `origin/main`과 같거나 그 조상인지 확인한 뒤 Windows x64 릴리스 빌드를 실행합니다.
-2. `publish-release`(`contents: write`)는 ZIP의 SHA-256 체크섬을 다시 검증하고 같은 태그의 릴리스가 이미 있으면 게시를 중단합니다. 검증을 통과하면 `sticky-memo-<tag>-windows-x64-portable.zip`과 `SHA256SUMS.txt`를 첨부하고, [git-cliff](https://git-cliff.org/docs/configuration/)가 [`cliff.toml`](../cliff.toml)에 따라 자동 생성한 한국어 릴리스 노트를 본문에 게시합니다. 태그에 `-`가 있으면 프리릴리스로 자동 지정합니다.
+2. `publish-release`는 ZIP의 SHA-256 체크섬을 다시 검증하고 같은 태그의 릴리스가 이미 있으면 게시를 중단합니다. [GitHub Artifact Attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations)를 사용해 [`actions/attest-build-provenance`](https://github.com/actions/attest-build-provenance)로 포터블 ZIP의 빌드 출처 증명을 생성합니다. 검증을 통과하면 `sticky-memo-<tag>-windows-x64-portable.zip`과 `SHA256SUMS.txt`를 첨부하고, [git-cliff](https://git-cliff.org/docs/configuration/)가 [`cliff.toml`](../cliff.toml)에 따라 자동 생성한 한국어 릴리스 노트를 본문에 게시합니다. 태그에 `-`가 있으면 프리릴리스로 자동 지정합니다.
 
-패키징 단계에서는 ZIP 내부에 다음 세 파일이 모두 있는지 검증합니다.
+패키징 단계에서는 ZIP 내부에 다음 여섯 파일이 모두 있는지 검증합니다.
 
 - `sticky-memo.exe` (Windows 네이티브 릴리스 바이너리)
 - `.portable` (포터블 모드 활성화 마커 파일)
 - `README.md`
+- `LICENSE-MIT`
+- `LICENSE-APACHE`
+- `THIRD-PARTY-NOTICES.md`
 
 수동 실행(`workflow_dispatch`)은 GitHub Actions 아티팩트를 검증하는 드라이런으로, GitHub Release를 만들지 않습니다.
 
@@ -49,44 +52,52 @@
   - 다중 모니터 DPI 배율(125%/150%)
   - 트레이 아이콘 복원
   - `HWND_TOPMOST` 기반 항상 위에 표시
-- [ ] 공개 배포 전에 코드 서명과 Windows SmartScreen 동작을 확인합니다.
+- [ ] 미서명 프리릴리스는 5절의 절차에 따라 체크섬으로 ZIP의 무결성을, 빌드 출처 증명으로 출처를 확인합니다. Windows SmartScreen 경고가 표시되는지도 확인합니다.
+- [ ] 정식 공개 배포를 확대할 때는 실행 파일에 코드 서명을 적용하고 서명의 유효성과 SmartScreen 동작을 확인합니다.
 
 ## 5. 릴리스 절차 및 정책
 
-[SemVer](https://semver.org/lang/ko/)를 따릅니다. 첫 프리릴리스는 `v0.1.0-rc.1`로 시작하고 검증을 마치면 안정판 `v0.1.0`을 게시합니다. 공개 API의 호환성 기준을 확정하면 `v1.0.0`으로 전환합니다.
+[SemVer](https://semver.org/lang/ko/)를 따릅니다. 프리릴리스 태그는 `vX.Y.Z-rc.N`, 안정판 태그는 `vX.Y.Z` 형식을 사용합니다.
 
 ### 릴리스 체크리스트
 
 1. 루트 `Cargo.toml`의 `[workspace.package]` 버전을 수정하고 Cargo로 `Cargo.lock`을 갱신한 뒤 두 파일을 함께 PR로 병합합니다.
-2. 최신 `main`에서 주석 태그를 생성하고 해당 태그만 푸시합니다. 안정판은 `git tag -a vX.Y.Z -m "Sticky Memo vX.Y.Z"`와 `git push origin vX.Y.Z`를 사용합니다. 첫 프리릴리스의 PowerShell 예시는 다음과 같습니다.
+2. 최신 `main`에서 주석 태그를 생성하고 해당 태그만 푸시합니다. 다음 PowerShell 예시에서 `X.Y.Z`와 `N`을 실제 버전과 후보 번호로 바꿉니다. 안정판은 `-rc.N`을 생략합니다.
 
    ```powershell
    git switch main
    git pull --ff-only origin main
-   $tag = 'v0.1.0-rc.1'
+   $tag = 'vX.Y.Z-rc.N'
    git tag -a $tag -m "Sticky Memo $tag"
    git push origin $tag
    ```
 
-3. 게시가 끝나면 같은 PowerShell 세션에서 [GitHub CLI](https://cli.github.com/manual/gh_release_download)로 두 파일을 내려받고 [Get-FileHash](https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/get-filehash)로 SHA-256을 검증합니다. 값이 다르면 실행을 중단합니다.
+3. 게시가 끝나면 같은 PowerShell 세션에서 [GitHub CLI](https://cli.github.com/manual/gh_release_download)로 두 파일을 내려받고 [Get-FileHash](https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/get-filehash)로 ZIP의 SHA-256을 `SHA256SUMS.txt`와 대조합니다. 이어서 [빌드 출처 증명](https://cli.github.com/manual/gh_attestation_verify)을 검증합니다. 두 검증이 모두 성공한 경우에만 압축을 풀고 앱을 실행합니다.
 
    ```powershell
    $zip = "sticky-memo-$tag-windows-x64-portable.zip"
-   gh release download $tag --pattern $zip --pattern SHA256SUMS.txt
+   gh release download $tag --repo imhonglu/sticky-memo --pattern $zip --pattern SHA256SUMS.txt
    if ($LASTEXITCODE -ne 0) { throw '릴리스 다운로드에 실패했습니다.' }
    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip -ErrorAction Stop).Hash
    $pattern = "^$hash\s+\*?" + [regex]::Escape($zip) + '$'
    if (-not (Select-String -LiteralPath SHA256SUMS.txt -Pattern $pattern -Quiet)) {
        throw 'ZIP의 SHA-256을 확인할 수 없습니다.'
    }
+   gh attestation verify $zip --repo imhonglu/sticky-memo
+   if ($LASTEXITCODE -ne 0) { throw 'ZIP의 빌드 출처를 확인할 수 없습니다.' }
    ```
 
 ### 태그와 릴리스 보호
 
-GitHub Free 비공개 저장소에서는 [Rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)를 사용할 수 없습니다(HTTP 403). 이를 보완하기 위해 [`lefthook.yml`](../lefthook.yml)의 로컬 훅에서 `v*` 태그 삭제와 덮어쓰기를 차단합니다. `release.yml`은 태그와 버전, 커밋 이력을 검증하고 기존 릴리스의 재게시를 차단합니다. 로컬 훅은 서버에서 강제되지 않으므로 수정본은 새 버전으로 게시합니다.
+공개 저장소에서는 GitHub 서버의 [Rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)로 브랜치와 태그를 보호합니다.
+
+- `main` 브랜치는 PR을 거쳐 Windows와 macOS 필수 CI 검사를 모두 통과해야 병합할 수 있습니다. 강제 푸시와 삭제를 금지합니다.
+- `v*` 태그는 생성 후 갱신과 삭제를 금지합니다.
+
+로컬과 릴리스 단계에서도 서버 규칙을 보완합니다. [`lefthook.yml`](../lefthook.yml)의 로컬 훅은 `v*` 태그 삭제와 덮어쓰기를 차단합니다. [`release.yml`](../.github/workflows/release.yml)은 태그 형식과 버전 일치 여부, 커밋 이력을 검증하고 기존 릴리스의 재게시를 차단합니다. 수정본은 새 버전으로 게시합니다.
 
 ### Windows 코드 서명 및 SmartScreen 정책
 
-- **비공개 개인 사용** 단계에서는 미서명 바이너리와 `SHA256SUMS.txt`를 제공합니다. 체크섬은 파일의 무결성만 확인합니다. 게시 출처를 신뢰하고 해시가 일치할 때만 SmartScreen에서 **추가 정보 → 실행**을 선택하거나 압축을 푼 뒤 [`Unblock-File -LiteralPath .\sticky-memo.exe`](https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/unblock-file)을 실행합니다.
-- **공개 전환** 시에는 [SignPath.io](https://signpath.io/) 또는 Certum Open Source로 코드에 서명하고 [GitHub Artifact Attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations)로 빌드 출처를 증명합니다. 배포 채널은 [WinGet](https://learn.microsoft.com/windows/package-manager/package/)으로 확대합니다.
-- **유료 배포** 시에는 Certum SimplySign 또는 SSL.com eSigner를 사용하고, 사업자는 [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/)도 검토합니다. 인증서 만료 후에도 서명 시점을 검증할 수 있도록 [RFC 3161](https://www.rfc-editor.org/rfc/rfc3161) 타임스탬프를 추가합니다.
+- **초기 공개 프리릴리스**에서는 미서명 실행 파일을 배포하므로 SmartScreen 경고가 표시될 수 있습니다. 실행 전에 `SHA256SUMS.txt`로 ZIP의 무결성을 확인하고 GitHub Artifact Attestations로 빌드 출처를 검증합니다.
+- **정식 공개 배포 확대** 단계에서는 [SignPath.io](https://signpath.io/) 또는 Certum Open Source로 실행 파일에 코드 서명을 적용하고 [WinGet](https://learn.microsoft.com/windows/package-manager/package/)으로 배포 채널을 확대합니다.
+- **유료·사업자 배포** 단계에서는 Certum SimplySign 또는 SSL.com eSigner를 사용하고, 사업자는 [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/)도 검토합니다. 인증서 만료 후에도 서명 시점을 검증할 수 있도록 [RFC 3161](https://www.rfc-editor.org/rfc/rfc3161) 타임스탬프를 추가합니다.

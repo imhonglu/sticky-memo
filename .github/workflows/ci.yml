@@ -20,6 +20,9 @@ jobs:
   check:
     name: Check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # 검사가 멈춰도 각 러너의 실행 시간을 30분으로 제한합니다.
+    # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idtimeout-minutes
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +32,10 @@ jobs:
       # 태그 변경으로 실행 코드가 바뀌지 않도록 외부 액션을 전체 커밋 SHA로 고정합니다.
       # https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # 후속 검사 단계에 Git 인증 정보를 남기지 않습니다.
+        # https://github.com/actions/checkout#usage
+        with:
+          persist-credentials: false
 
       # mise.lock에 필요한 항목이 없으면 설치를 중단해 도구 버전 변경을 방지합니다.
       # https://mise.jdx.dev/dev-tools/mise-lock.html
