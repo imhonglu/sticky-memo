@@ -6,9 +6,9 @@ use gpui_kit::component::{
     input::Input,
     tooltip::Tooltip,
 };
-use gpui_kit::{Div, Window, assets::IconName, div, prelude::*, px};
+use gpui_kit::{Div, SharedString, Window, assets::IconName, div, prelude::*, px};
 
-use sticky_memo_domain::StickyColor;
+use sticky_memo_domain::{NoteColor, StickyColor};
 
 use super::{NoteHubView, text_box};
 use crate::{
@@ -124,11 +124,47 @@ impl NoteHubView {
                         cx.notify();
                     })),
             )
-            .children(StickyColor::ALL.map(|color| {
+            .child(self.color_filters(hub, cx))
+            .child(
+                text_box(typography::CAPTION, hub.muted_text)
+                    .flex_shrink_0()
+                    .text_right()
+                    .child(count),
+            )
+    }
+
+    fn color_filters(&self, hub: &HubSurface, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let store = self.store.read(cx);
+        let selected = store.filter().color;
+        let built_in = StickyColor::ALL.into_iter().map(|color| {
+            (
+                NoteColor::BuiltIn(color),
+                sticky_theme(color),
+                SharedString::from(theme::color_label(color)),
+            )
+        });
+        let custom = store.color_presets().iter().map(|preset| {
+            (
+                NoteColor::Custom(preset.id),
+                theme::derive_custom_sticky_theme(preset.background_rgb).theme,
+                SharedString::from(preset.name.clone()),
+            )
+        });
+        // 색상이 많아도 목록을 볼 수 있도록 세 줄을 넘으면 스크롤합니다.
+        let diameter = layout::SWATCH_COMPACT + 2.0 * (layout::SWATCH_RING_GAP + space::XXS);
+        div()
+            .id("color-filters")
+            .flex_1()
+            .min_w_0()
+            .max_h(px(3.0 * diameter + 2.0 * space::XS))
+            .overflow_y_scroll()
+            .flex()
+            .flex_wrap()
+            .gap(px(space::XS))
+            .children(built_in.chain(custom).map(|(color, palette, label)| {
                 let checked = selected == Some(color);
-                let palette = sticky_theme(color);
                 div()
-                    .id(color.as_str())
+                    .id(color.to_string())
                     .flex_shrink_0()
                     .rounded_full()
                     .border_2()
@@ -146,9 +182,7 @@ impl NoteHubView {
                     })
                     .p(px(layout::SWATCH_RING_GAP))
                     .cursor_pointer()
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(theme::color_label(color)).build(window, cx)
-                    })
+                    .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
                     .child(
                         div()
                             .size(px(layout::SWATCH_COMPACT))
@@ -163,14 +197,6 @@ impl NoteHubView {
                         });
                     }))
             }))
-            .child(
-                text_box(typography::CAPTION, hub.muted_text)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_right()
-                    .child(count),
-            )
     }
 
     /// 고정·색상 필터와 검색어를 함께 초기화합니다.
