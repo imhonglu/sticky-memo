@@ -17,7 +17,7 @@ use self::feedback::{EmptyState, banner_error};
 use crate::{
     app_state::AppStore,
     shortcuts::{FocusSearch, NewStickyNote},
-    theme::{self, HubSurface, layout, radius, typography},
+    theme::{self, HubSurface, fonts::FontCatalog, layout, radius, typography},
 };
 
 /// 허브 문구에 역할별 글자 크기와 행간, 굵기, 색상을 적용합니다.
@@ -43,6 +43,8 @@ pub(crate) struct NoteHubView {
     store: Entity<AppStore>,
     focus: FocusHandle,
     search_input: Entity<InputState>,
+    font_catalog: FontCatalog,
+    font_search: Entity<InputState>,
     pinned_only: bool,
     _subscriptions: Vec<Subscription>,
     _clock: gpui_kit::Task<()>,
@@ -78,6 +80,17 @@ impl NoteHubView {
                     .update(cx, |store, cx| store.set_search(value, cx));
             }
         });
+        let font_catalog = FontCatalog::from_system_fonts(cx.text_system().all_font_names());
+        let font_search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .clean_on_escape()
+                .placeholder("글꼴 검색...")
+        });
+        let font_changes = cx.subscribe(&font_search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         let changes = cx.observe(&store, |_, _, cx| cx.notify());
         let appearance = window.observe_window_appearance(theme::sync_system_appearance_if_changed);
         let clock = cx.spawn(async move |view, cx| {
@@ -96,8 +109,10 @@ impl NoteHubView {
             focus,
             store,
             search_input,
+            font_catalog,
+            font_search,
             pinned_only: false,
-            _subscriptions: vec![search, changes, appearance],
+            _subscriptions: vec![search, font_changes, changes, appearance],
             _clock: clock,
         }
     }
@@ -139,6 +154,7 @@ impl Render for NoteHubView {
                 store.is_window_open(note.id),
                 pinned,
                 now,
+                store.settings().body_font_family.as_deref(),
                 &hub,
                 cx,
             ));

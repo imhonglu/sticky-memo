@@ -26,7 +26,7 @@ use self::{save::EditorSaveState, status::ActionError};
 use crate::{
     app_state::AppStore,
     shortcuts::{NewStickyNote, ShowNoteList, ToggleAlwaysOnTop, TogglePreview},
-    theme::{self, layout, sticky_editor_style, sticky_markdown_style, sticky_theme, typography},
+    theme::{self, layout, sticky_editor_style, sticky_theme, typography},
 };
 
 fn sticky_window_title(title: &str) -> String {
@@ -124,13 +124,16 @@ impl Render for StickyNoteView {
         let theme = sticky_theme(note.color);
         let stats = note.checklist_stats();
         let header = self.header(&theme, note.color, store.effective_pinned(note), cx);
+        let settings = self.store.read(cx).settings().clone();
+        let scale = typography::body_scale(settings.body_font_size);
         let body = div()
             .flex_1()
             .min_h_0()
             .bg(theme.background)
-            .text_size(px(typography::BODY.size))
-            .line_height(px(typography::BODY.line_height))
-            .font_weight(typography::BODY.weight)
+            .text_size(px(scale.size))
+            .line_height(px(scale.line_height))
+            .font_weight(scale.weight)
+            .when_some(settings.body_font_family.clone(), Styled::font_family)
             .text_color(theme.text);
         let body = if let Some(preview) = &self.preview_body {
             body.id("preview-scroll")
@@ -139,7 +142,10 @@ impl Render for StickyNoteView {
                 .overflow_y_scroll()
                 .child(
                     TextView::markdown("markdown", preview.clone())
-                        .style(sticky_markdown_style(&theme))
+                        .style(theme::sticky_markdown_style(
+                            &theme,
+                            settings.body_font_size,
+                        ))
                         .on_task_toggle(cx.listener(Self::toggle_task)),
                 )
                 .into_any_element()
