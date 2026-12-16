@@ -1,0 +1,48 @@
+name: 버그 신고
+description: 앱에서 발생한 문제와 재현 절차를 공유합니다.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > [!WARNING]
+        > **실제 메모 DB(`sticky-memo.sqlite`), 복구 파일(`unsaved-recovery.json`), 개인 메모 내용이 담긴 화면 캡처는 첨부하지 마세요.**
+        > 이슈는 공개됩니다. 재현 예시에는 가상의 메모를 사용해 주세요.
+  - type: input
+    id: os
+    attributes:
+      label: OS 및 버전
+      placeholder: Windows 11 24H2 또는 macOS 버전
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 앱 버전 및 배포 방식
+      description: 포터블 ZIP은 릴리스 태그를, 소스 빌드는 커밋 해시를 배포 방식과 함께 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 절차
+      description: 문제가 발생할 때까지 수행한 작업을 순서대로 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대 동작
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 실제 동작
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 추가 정보
+      description: DPI 배율, 다중 모니터 구성, 한글 IME 사용 여부 등 관련 정보를 적어 주세요.

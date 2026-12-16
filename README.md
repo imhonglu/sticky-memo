@@ -81,3 +81,11 @@ cargo run -p sticky-memo-app -- --portable
 - [Rust · GPUI 개발 컨벤션 가이드 (입문자용)](docs/conventions.md)
 - [Windows 패키징 및 배포 안내](packaging/README.md)
 - [에이전트 작업 지침](AGENTS.md)
+- [기여 안내](CONTRIBUTING.md)
+- [보안 정책](SECURITY.md)
+- [제3자 고지](THIRD-PARTY-NOTICES.md)
+
+## 라이선스
+
+sticky-memo는 `MIT OR Apache-2.0` 듀얼 라이선스로 배포합니다. [LICENSE-MIT](LICENSE-MIT)와 [LICENSE-APACHE](LICENSE-APACHE) 중 하나를 선택해 사용할 수 있습니다.
+번들 아이콘과 내장 구성 요소의 저작권 및 라이선스는 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)에서 확인할 수 있습니다.

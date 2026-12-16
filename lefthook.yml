@@ -38,8 +38,7 @@ pre-push:
       # 원격 main의 생성·갱신·삭제를 모두 차단하도록 Git의 pre-push 입력을 표준 입력으로 전달합니다.
       # https://git-scm.com/docs/githooks#_pre_push
       # https://lefthook.dev/configuration/use_stdin.html
-      # GitHub Free 비공개 저장소에서는 서버 Rulesets를 사용할 수 없어 로컬 훅과
-      # release.yml 검증으로 릴리스 태그 불변성을 보완합니다.
+      # GitHub 서버 Rulesets 보호와 별개로 로컬 푸시 단계에서도 main 직접 푸시와 v* 태그 변조를 사전 차단합니다.
       # https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets
       # 태그 전용 푸시나 브랜치 삭제처럼 파일 diff가 비어 있는 경우에도 훅이 건너뛰어지지 않게
       # files와 {files} 참조를 명시해 기본 push_files 생략 동작을 비활성화합니다.

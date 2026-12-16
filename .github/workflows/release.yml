@@ -16,6 +16,11 @@ jobs:
   build-windows:
     name: Build Windows Portable ZIP
     runs-on: windows-latest
+    # Windows 빌드와 패키징이 멈춰도 러너의 실행 시간을 45분으로 제한합니다.
+    # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idtimeout-minutes
+    timeout-minutes: 45
+    outputs:
+      commit_sha: ${{ github.sha }}
 
     steps:
       # 태그 변경으로 실행 코드가 바뀌지 않도록 외부 액션을 전체 커밋 SHA로 고정합니다.
@@ -78,13 +83,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/sticky-memo.exe" "$stage/sticky-memo.exe"
           New-Item -ItemType File -Force -Path "$stage/.portable" | Out-Null
-          Copy-Item "README.md" "$stage/README.md"
+          Copy-Item -Path "README.md", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES.md" -Destination $stage
           Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
 
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
           try {
-            foreach ($required in "sticky-memo.exe", ".portable", "README.md") {
+            foreach ($required in "sticky-memo.exe", ".portable", "README.md", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES.md") {
               if ($null -eq $archive.GetEntry($required)) {
                 throw "포터블 ZIP에 필수 파일이 없습니다. 누락 파일: $required"
               }
@@ -111,8 +116,9 @@ jobs:
           ## 설치 및 검증
 
           1. ZIP을 내려받은 폴더에서 PowerShell로 `Get-FileHash -Algorithm SHA256 -Path "ZIP_NAME"`을 실행하고 결과를 `SHA256SUMS.txt`와 비교합니다.
-          2. 해시가 일치하면 압축을 풀고 `sticky-memo.exe`를 실행합니다. `.portable`을 삭제하면 설치형 기본 경로를 사용합니다.
-          3. 미서명 비공개 빌드라 Windows SmartScreen 경고가 표시될 수 있습니다. 출처를 신뢰할 때만 **추가 정보 → 실행**을 선택하거나 압축을 푼 폴더에서 `Unblock-File .\sticky-memo.exe`를 실행합니다.
+             선택 사항으로 GitHub CLI에서 `gh attestation verify "ZIP_NAME" --repo imhonglu/sticky-memo`를 실행해 GitHub 빌드 출처 증명을 확인할 수 있습니다.
+          2. 해시가 일치하고 출처를 확인한 뒤 압축을 풀고 `sticky-memo.exe`를 실행합니다. `.portable`을 삭제하면 설치형 기본 경로를 사용합니다.
+          3. 현재 프리릴리스 빌드는 Windows 코드 서명이 적용되지 않아 SmartScreen 경고가 표시될 수 있습니다. 공식 GitHub Release에서 내려받아 SHA-256 체크섬과 빌드 출처 증명을 확인한 뒤 신뢰할 때만 **추가 정보 → 실행**을 선택하세요.
           '@
           Add-Content dist/RELEASE_NOTES.md ($guide.Replace('ZIP_NAME', $zipName)) -Encoding utf8NoBOM
 
@@ -127,6 +133,9 @@ jobs:
             dist/SHA256SUMS.txt
             dist/RELEASE_NOTES.md
           if-no-files-found: error
+          # 게시 재시도에 사용할 임시 산출물은 저장 공간을 줄이기 위해 14일간 보관합니다.
+          # https://github.com/actions/upload-artifact#retention-period
+          retention-days: 14
 
   publish-release:
     name: Publish GitHub Release
@@ -135,27 +144,54 @@ jobs:
     # https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
     runs-on: ubuntu-latest
+    # 검증과 게시가 멈춰도 쓰기 권한이 있는 잡의 실행 시간을 15분으로 제한합니다.
+    # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idtimeout-minutes
+    timeout-minutes: 15
+    # 릴리스 게시와 OIDC 기반 빌드 출처 증명 발급에 필요한 권한을 부여합니다.
+    # https://github.com/actions/attest-build-provenance#usage
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sticky-memo-windows-x64-release
           path: release-assets
 
-      - name: Verify checksums and publish GitHub Release
+      - name: Verify checksums and remote tag
         shell: bash
+        working-directory: release-assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
+          EXPECTED_SHA: ${{ needs.build-windows.outputs.commit_sha }}
         run: |
-          cd release-assets
           sha256sum -c SHA256SUMS.txt
+          resolved_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)"
+          if [[ "$resolved_sha" != "$EXPECTED_SHA" ]]; then
+            echo "원격 태그 $TAG 커밋($resolved_sha)이 빌드 커밋($EXPECTED_SHA)과 다릅니다." >&2
+            exit 1
+          fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "릴리스 $TAG 이(가) 이미 존재합니다." >&2
             exit 1
           fi
 
+      # 사용자가 배포 ZIP의 빌드 출처를 검증할 수 있도록 증명을 발급합니다.
+      # https://docs.github.com/en/actions/concepts/security/artifact-attestations
+      - name: Attest portable ZIP build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-assets/sticky-memo-*-windows-x64-portable.zip
+
+      - name: Publish GitHub Release
+        shell: bash
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
           extra=()
           if [[ "$TAG" == *-* ]]; then
             extra+=(--prerelease)
