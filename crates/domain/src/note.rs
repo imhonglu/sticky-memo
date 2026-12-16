@@ -82,6 +82,11 @@ impl Note {
         }
     }
 
+    /// 본문이 비어 있거나 공백과 줄바꿈만 있으면 `true`를 반환합니다.
+    pub fn is_empty(&self) -> bool {
+        self.body.trim().is_empty()
+    }
+
     /// [`crate::derive_title`] 규칙에 따라 현재 본문에서 최대 48자의 제목을 추출합니다.
     pub fn title(&self) -> String {
         markdown::derive_title(&self.body)
@@ -151,6 +156,16 @@ pub struct NotePatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_note_ignores_whitespace_and_line_breaks() {
+        let mut note = Note::new("", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
+        assert!(note.is_empty());
+        note.body = " \t\r\n　".into();
+        assert!(note.is_empty());
+        note.body = " \n본문\t".into();
+        assert!(!note.is_empty());
+    }
 
     #[test]
     fn active_note_allows_edit_and_soft_delete_even_when_closed() {

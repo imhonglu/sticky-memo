@@ -6,7 +6,7 @@ use gpui_kit::component::{
     popover::Popover,
     tooltip::Tooltip,
 };
-use gpui_kit::{Anchor, assets::IconName, div, prelude::*, px, transparent_black};
+use gpui_kit::{Anchor, AnyElement, App, assets::IconName, div, prelude::*, px, transparent_black};
 
 use sticky_memo_domain::StickyColor;
 
@@ -94,7 +94,7 @@ impl StickyNoteView {
             })
     }
 
-    fn delete_confirm(&self, theme: &StickyThemeColors, cx: &Context<'_, Self>) -> Popover {
+    fn delete_button(&self, theme: &StickyThemeColors, cx: &Context<'_, Self>) -> AnyElement {
         let trigger = Button::new("delete")
             .small()
             .rounded(px(radius::CONTROL))
@@ -104,6 +104,18 @@ impl StickyNoteView {
         let theme = *theme;
         let store = self.store.clone();
         let id = self.note_id;
+        // 버튼이나 팝오버의 이벤트 처리가 끝난 뒤 편집기를 저장하고 닫습니다.
+        let delete = move |cx: &mut App| {
+            let store = store.clone();
+            cx.defer(move |cx| {
+                store.update(cx, |store, cx| store.soft_delete_note(id, cx));
+            });
+        };
+        if self.editor.read(cx).value().trim().is_empty() {
+            return trigger
+                .on_click(move |_, _, cx| delete(cx))
+                .into_any_element();
+        }
         Popover::new("delete-popover")
             .anchor(Anchor::TopRight)
             .border_1()
@@ -120,7 +132,7 @@ impl StickyNoteView {
                     .custom(sticky_icon_button(&theme, false, cx))
                     .label("취소")
                     .on_click(cx.listener(|state, _, window, cx| state.dismiss(window, cx)));
-                let store = store.clone();
+                let delete = delete.clone();
                 let confirm = Button::new("confirm-delete")
                     .xsmall()
                     .rounded(px(radius::CONTROL))
@@ -130,11 +142,7 @@ impl StickyNoteView {
                     .label("삭제")
                     .on_click(cx.listener(move |state, _, window, cx| {
                         state.dismiss(window, cx);
-                        // 팝오버의 이벤트 처리가 끝난 뒤 편집기를 저장하고 닫습니다.
-                        let store = store.clone();
-                        cx.defer(move |cx| {
-                            store.update(cx, |store, cx| store.soft_delete_note(id, cx));
-                        });
+                        delete(cx);
                     }));
                 div()
                     .flex()
@@ -157,6 +165,7 @@ impl StickyNoteView {
                             .child(confirm),
                     )
             })
+            .into_any_element()
     }
 
     /// 창 이동 영역과 양쪽 버튼 그룹을 분리해 표시합니다.
@@ -187,21 +196,6 @@ impl StickyNoteView {
                 LocalShortcut::ToggleAlwaysOnTop.label()
             ))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_pin(window, cx)));
-        let previewing = self.preview_body.is_some();
-        let (preview_icon, preview_label) = if previewing {
-            (IconName::Pencil, "편집")
-        } else {
-            (IconName::Eye, "미리보기")
-        };
-        let preview = button("preview", previewing)
-            .selected(previewing)
-            .toggled(previewing)
-            .icon(preview_icon)
-            .tooltip(format!(
-                "{preview_label} ({})",
-                LocalShortcut::TogglePreview.label()
-            ))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_preview(window, cx)));
         // Windows에서 버튼 아래의 Drag 히트박스가 마우스 해제를 가로채지 않도록 합니다.
         let note_actions = div()
             .flex()
@@ -213,15 +207,6 @@ impl StickyNoteView {
                     .icon(IconName::Plus)
                     .tooltip(format!("새 메모 ({})", LocalShortcut::NewNote.label()))
                     .on_click(cx.listener(|this, _, _, cx| this.new_note(cx))),
-            )
-            .child(
-                button("note-list", false)
-                    .icon(IconName::LayoutList)
-                    .tooltip(format!(
-                        "메모 목록 ({})",
-                        LocalShortcut::ShowNoteList.label()
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_note_list(cx))),
             );
         let tools = div()
             .flex()
@@ -231,8 +216,16 @@ impl StickyNoteView {
             .occlude()
             .child(Self::picker(color, theme, cx))
             .child(pin)
-            .child(preview)
-            .child(self.delete_confirm(theme, cx));
+            .child(
+                button("note-list", false)
+                    .icon(IconName::LayoutList)
+                    .tooltip(format!(
+                        "메모 목록 ({})",
+                        LocalShortcut::ShowNoteList.label()
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_note_list(cx))),
+            )
+            .child(self.delete_button(theme, cx));
         #[cfg(not(target_os = "macos"))]
         let tools = tools
             .child(

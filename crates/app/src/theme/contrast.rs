@@ -47,7 +47,7 @@ mod tests {
     use super::*;
     use crate::theme::{
         editor::{sticky_editor_style, sticky_markdown_style},
-        palette::{hub_surface, sticky_theme},
+        palette::{hub_surface, sticky_theme, test_paper_themes},
     };
 
     #[track_caller]
@@ -67,8 +67,7 @@ mod tests {
 
     #[test]
     fn sticky_text_and_swatch_controls_keep_contrast() {
-        for color in StickyColor::ALL {
-            let theme = sticky_theme(color);
+        for (color, theme) in test_paper_themes() {
             for bg in [theme.background, theme.header, theme.surface_subtle] {
                 for text in [theme.text, theme.muted_text] {
                     assert_contrast(color, text, bg, 4.5);
@@ -83,8 +82,7 @@ mod tests {
 
     #[test]
     fn sticky_errors_and_delete_actions_keep_contrast_in_every_state() {
-        for color in StickyColor::ALL {
-            let theme = sticky_theme(color);
+        for (color, theme) in test_paper_themes() {
             let error = theme.error_surface();
             for bg in [theme.background, theme.header, error] {
                 assert_contrast((color, "오류"), theme.danger, bg, 4.5);
@@ -114,8 +112,7 @@ mod tests {
 
     #[test]
     fn markdown_and_editor_keep_contrast_on_every_note() {
-        for color in StickyColor::ALL {
-            let theme = sticky_theme(color);
+        for (color, theme) in test_paper_themes() {
             let style = sticky_markdown_style(&theme);
             let editor = sticky_editor_style(&theme);
             assert_eq!(style.is_dark(), theme.is_dark);

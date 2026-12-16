@@ -159,25 +159,60 @@ impl AppStore {
         true
     }
 
+    /// 닫는 중인 편집기에 다시 접근하지 않고 빈 메모를 영구 삭제합니다.
+    pub(crate) fn purge_empty_sticky_window(
+        &mut self,
+        id: NoteId,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let purged = self.purge_empty_note(id);
+        if purged {
+            self.windows.remove_sticky(id);
+        }
+        cx.notify();
+        purged
+    }
+
+    fn purge_empty_note(&mut self, id: NoteId) -> bool {
+        let result = self.catalog.purge(id);
+        if !self.finish_note_action(id, NoteErrorAction::Delete, result.map(|_| ())) {
+            return false;
+        }
+        if self.last_deleted == Some(id) {
+            self.last_deleted = None;
+        }
+        self.resolve(StoreErrorKind::Pin(id));
+        true
+    }
+
     /// 창이 직접 제거된 경우에도 이전 창의 핸들을 정리합니다.
     pub(crate) fn forget_window(&mut self, window: gpui_kit::WindowId, cx: &mut Context<'_, Self>) {
         self.windows.forget(window);
         cx.notify();
     }
 
-    /// 메모를 소프트 삭제하고 열린 편집기 창을 닫습니다.
+    /// 편집 내용을 저장한 뒤 빈 메모만 영구 삭제하고 나머지는 휴지통으로 보냅니다.
+    fn delete_after_flush(&mut self, id: NoteId) -> bool {
+        if self.catalog.note(id).is_some_and(Note::is_empty) {
+            return self.purge_empty_note(id);
+        }
+        let result = self.catalog.soft_delete(id);
+        if !self.finish_note_action(id, NoteErrorAction::Delete, result) {
+            return false;
+        }
+        self.last_deleted = Some(id);
+        self.resolve(StoreErrorKind::Pin(id));
+        true
+    }
+
+    /// 열린 편집기의 변경 사항을 먼저 저장하고 삭제에 성공한 창만 닫습니다.
     pub(crate) fn soft_delete_note(&mut self, id: NoteId, cx: &mut Context<'_, Self>) {
         if !self.flush_window(id, cx) {
             return;
         }
-        let result = self.catalog.soft_delete(id);
-        if !self.finish_note_action(id, NoteErrorAction::Delete, result) {
-            cx.notify();
-            return;
-        }
-        self.last_deleted = Some(id);
-        self.resolve(StoreErrorKind::Pin(id));
-        if let Some(handle) = self.windows.remove_sticky(id) {
+        if self.delete_after_flush(id)
+            && let Some(handle) = self.windows.remove_sticky(id)
+        {
             // 삭제 버튼을 누른 창 자체의 이벤트 처리가 끝난 뒤 닫습니다.
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -237,7 +272,117 @@ impl AppStore {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use time::UtcOffset;
+
+    use sticky_memo_platform::{DesktopBridge, OsAutoStart};
+    use sticky_memo_storage::{SqliteNoteRepository, StorageError, StorageMode};
+
     use super::*;
+
+    fn test_store() -> Result<AppStore, StorageError> {
+        Ok(AppStore::new(
+            SqliteNoteRepository::open_in_memory()?,
+            StorageMode::Standard,
+            PathBuf::new(),
+            OsAutoStart::new("sticky-memo-test", PathBuf::new()),
+            DesktopBridge::inactive(),
+            UtcOffset::UTC,
+        ))
+    }
+
+    #[test]
+    fn closing_an_emptied_editor_purges_even_a_stale_saved_body() -> anyhow::Result<()> {
+        let mut store = test_store()?;
+        let note = Note::new(
+            "지우기 전 본문",
+            StickyColor::Mint,
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        let id = store.catalog.create(&note)?;
+        store.show_error(StoreErrorKind::Pin(NoteId::new()), "다른 창");
+        store.show_error(StoreErrorKind::Pin(id), "닫는 창");
+
+        assert!(store.purge_empty_note(id));
+        assert_eq!(store.last_error(), Some("다른 창"));
+        assert_eq!(store.last_deleted(), None);
+        store.catalog.reload()?;
+        assert!(store.note(id).is_none());
+        assert!(matches!(
+            store.catalog.restore(id),
+            Err(StorageError::NoteNotFound(missing)) if missing == id
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_whitespace_after_flush_preserves_previous_undo() -> anyhow::Result<()> {
+        let mut store = test_store()?;
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let previous = store
+            .catalog
+            .create(&Note::new("복원 대상", StickyColor::Mint, now))?;
+        assert!(store.delete_after_flush(previous));
+        let id = store
+            .catalog
+            .create(&Note::new("편집 전", StickyColor::Sky, now))?;
+        store.catalog.save_editor(id, Some(" \t\n".into()), None)?;
+
+        assert!(store.delete_after_flush(id));
+        assert!(store.note(id).is_none());
+        assert_eq!(store.last_deleted(), Some(previous));
+        assert!(matches!(
+            store.catalog.restore(id),
+            Err(StorageError::NoteNotFound(_))
+        ));
+        assert_eq!(store.catalog.restore(previous)?.body, "복원 대상");
+        Ok(())
+    }
+
+    #[test]
+    fn only_successful_purge_clears_a_matching_undo_target() -> anyhow::Result<()> {
+        let mut store = test_store()?;
+        let note = Note::new("", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
+        store.last_deleted = Some(note.id);
+        assert!(!store.purge_empty_note(note.id));
+        assert_eq!(store.last_deleted(), Some(note.id));
+        store.catalog.create(&note)?;
+        assert!(store.delete_after_flush(note.id));
+        assert_eq!(store.last_deleted(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn nonempty_note_survives_close_and_can_be_restored_after_delete() -> anyhow::Result<()> {
+        let mut store = test_store()?;
+        let note = Note::new("", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
+        let id = store.catalog.create(&note)?;
+        store
+            .catalog
+            .save_editor(id, Some("새 본문".into()), None)?;
+        store.catalog.update(
+            id,
+            &NotePatch {
+                is_open: Some(false),
+                ..Default::default()
+            },
+        )?;
+        store.catalog.reload()?;
+        assert!(
+            store
+                .note(id)
+                .is_some_and(|note| !note.is_open && note.body == "새 본문")
+        );
+        assert!(store.delete_after_flush(id));
+        assert!(store.note(id).is_none());
+        assert_eq!(store.last_deleted(), Some(id));
+        let restored = store.catalog.restore(id)?;
+        assert!(restored.is_open);
+        assert_eq!(restored.body, "새 본문");
+        assert_eq!(store.note(id), Some(&restored));
+        Ok(())
+    }
 
     #[test]
     fn restore_skips_closed_notes_and_opens_oldest_first() {
