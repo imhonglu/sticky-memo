@@ -1,5 +1,7 @@
-//! 마크다운 본문에서 제목과 미리보기를 추출하고 체크리스트를 집계하거나 변경합니다.
+//! 마크다운의 블록과 인라인 서식을 편집하고 요약과 체크리스트를 처리합니다.
 
+pub mod blocks;
+pub mod inline;
 mod parser;
 
 use std::ops::Range;
@@ -17,11 +19,22 @@ pub struct ChecklistStats {
 }
 
 fn summarize(text: &str, limit: usize) -> String {
-    let mut summary = text
-        .split_whitespace()
-        .flat_map(|word| word.chars().chain([' ']))
-        .take(limit)
-        .collect::<String>();
+    let mut summary = String::new();
+    let mut remaining = limit;
+    for line in text.lines() {
+        if remaining == 0 {
+            break;
+        }
+        let parsed = inline::parse_inline(line);
+        let chars = parsed
+            .text
+            .split_whitespace()
+            .flat_map(|word| word.chars().chain([' ']));
+        for ch in chars.take(remaining) {
+            summary.push(ch);
+            remaining -= 1;
+        }
+    }
     let trimmed_len = summary.trim_end().len();
     summary.truncate(trimmed_len);
     summary
@@ -30,7 +43,7 @@ fn summarize(text: &str, limit: usize) -> String {
 /// 첫 번째 비어 있지 않은 줄에서 유니코드 스칼라 값 기준으로 최대 48자의 제목을 추출합니다.
 ///
 /// 체크리스트 접두어, `- `나 `* `로 시작하는 목록 기호 또는 제목 기호를 제거하고
-/// 연속된 공백을 한 칸으로 줄입니다. 남은 내용이 없으면 “제목 없는 메모”를 반환합니다.
+/// 인라인 서식을 제거한 뒤 연속된 공백을 한 칸으로 줄입니다. 남은 내용이 없으면 “제목 없는 메모”를 반환합니다.
 pub fn derive_title(body: &str) -> String {
     let line = body.trim_start().lines().next().unwrap_or_default();
     let text = if let Some((start, _)) = checklist_lines(line).next().flatten() {
@@ -55,7 +68,7 @@ pub fn derive_title(body: &str) -> String {
 
 /// 첫 번째 비어 있지 않은 줄을 건너뛰고 나머지 본문을 최대 `max_chars`자로 요약합니다.
 ///
-/// 줄바꿈과 연속된 공백을 한 칸으로 줄인 뒤 유니코드 스칼라 값 단위로 길이를 제한합니다.
+/// 인라인 서식을 제거하고 줄바꿈과 연속된 공백을 한 칸으로 줄인 뒤 유니코드 스칼라 값 단위로 길이를 제한합니다.
 /// 제목 다음에 내용이 없거나 `max_chars`가 0이면 빈 문자열을 반환합니다.
 pub fn derive_preview(body: &str, max_chars: usize) -> String {
     body.trim_start()
@@ -147,6 +160,18 @@ pub fn toggle_checklist_line(body: &str, line_index: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summaries_strip_nested_formatting_before_counting_characters() {
+        let body = "- [X] **<u>한글</u>** *제목*\n<U>**본문**</u> *강조*";
+        assert_eq!(derive_title(body), "한글 제목");
+        assert_eq!(derive_preview(body, 4), "본문 강");
+        assert_eq!(derive_title("<u></u>"), "제목 없는 메모");
+        assert_eq!(
+            derive_preview("제목\n* 첫 줄\n* 둘째 줄", 20),
+            "* 첫 줄 * 둘째 줄"
+        );
+    }
 
     #[test]
     fn title_strips_only_markdown_prefixes() {

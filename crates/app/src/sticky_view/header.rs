@@ -36,7 +36,7 @@ impl StickyNoteView {
                 store.update(cx, |store, cx| store.soft_delete_note(id, cx));
             });
         };
-        if self.editor.read(cx).value().trim().is_empty() {
+        if self.current_body(cx).trim().is_empty() {
             return trigger
                 .on_click(move |_, _, cx| delete(cx))
                 .into_any_element();

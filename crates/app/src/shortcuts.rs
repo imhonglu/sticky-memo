@@ -10,6 +10,9 @@ gpui_kit::actions!(
         NewStickyNote,
         ShowNoteList,
         TogglePreview,
+        ToggleBold,
+        ToggleItalic,
+        ToggleUnderline,
         ToggleAlwaysOnTop,
         FocusSearch,
         QuitApp
@@ -28,15 +31,21 @@ pub(crate) enum LocalShortcut {
     NewNote,
     ShowNoteList,
     TogglePreview,
+    ToggleBold,
+    ToggleItalic,
+    ToggleUnderline,
     ToggleAlwaysOnTop,
     FocusSearch,
 }
 
 impl LocalShortcut {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 8] = [
         Self::NewNote,
         Self::ShowNoteList,
         Self::TogglePreview,
+        Self::ToggleBold,
+        Self::ToggleItalic,
+        Self::ToggleUnderline,
         Self::ToggleAlwaysOnTop,
         Self::FocusSearch,
     ];
@@ -55,6 +64,11 @@ impl LocalShortcut {
             Self::NewNote => KeyBinding::new(stroke("cmd-n", "ctrl-n"), NewStickyNote, None),
             Self::ShowNoteList => KeyBinding::new(stroke("cmd-m", "ctrl-m"), ShowNoteList, None),
             Self::TogglePreview => KeyBinding::new(stroke("cmd-e", "ctrl-e"), TogglePreview, None),
+            Self::ToggleBold => KeyBinding::new(stroke("cmd-b", "ctrl-b"), ToggleBold, None),
+            Self::ToggleItalic => KeyBinding::new(stroke("cmd-i", "ctrl-i"), ToggleItalic, None),
+            Self::ToggleUnderline => {
+                KeyBinding::new(stroke("cmd-u", "ctrl-u"), ToggleUnderline, None)
+            }
             Self::ToggleAlwaysOnTop => {
                 KeyBinding::new(stroke("cmd-p", "ctrl-p"), ToggleAlwaysOnTop, None)
             }
@@ -86,7 +100,7 @@ fn macos_quit_binding() -> KeyBinding {
 }
 
 /// 현재 운영체제의 로컬 단축키를 등록할 순서대로 반환합니다.
-fn key_bindings() -> [KeyBinding; 5] {
+fn key_bindings() -> [KeyBinding; 8] {
     LocalShortcut::ALL.map(|shortcut| shortcut.binding(SHORTCUT_OS))
 }
 
@@ -122,7 +136,7 @@ mod tests {
     fn shortcuts_use_command_on_mac_and_control_on_windows() {
         for (shortcut, letter) in LocalShortcut::ALL
             .into_iter()
-            .zip(['n', 'm', 'e', 'p', 'f'])
+            .zip(['n', 'm', 'e', 'b', 'i', 'u', 'p', 'f'])
         {
             let key = format!("secondary-{letter}");
             let mac = Keystroke::parse_with_os(&key, OperatingSystem::Mac).unwrap();
@@ -140,11 +154,29 @@ mod tests {
     }
 
     #[test]
+    fn editing_shortcuts_do_not_shadow_other_actions() {
+        for os in [OperatingSystem::Mac, OperatingSystem::Windows] {
+            let bindings = LocalShortcut::ALL.map(|shortcut| shortcut.binding(os));
+            for (index, binding) in bindings.iter().enumerate() {
+                let stroke = binding.keystrokes()[0].inner();
+                assert!(
+                    bindings[..index]
+                        .iter()
+                        .all(|other| { other.keystrokes()[0].inner() != stroke })
+                );
+            }
+        }
+    }
+
+    #[test]
     fn shortcut_labels_match_registered_keys_and_actions() {
-        let expected: [(LocalShortcut, char, &dyn gpui_kit::Action); 5] = [
+        let expected: [(LocalShortcut, char, &dyn gpui_kit::Action); 8] = [
             (LocalShortcut::NewNote, 'N', &NewStickyNote),
             (LocalShortcut::ShowNoteList, 'M', &ShowNoteList),
             (LocalShortcut::TogglePreview, 'E', &TogglePreview),
+            (LocalShortcut::ToggleBold, 'B', &ToggleBold),
+            (LocalShortcut::ToggleItalic, 'I', &ToggleItalic),
+            (LocalShortcut::ToggleUnderline, 'U', &ToggleUnderline),
             (LocalShortcut::ToggleAlwaysOnTop, 'P', &ToggleAlwaysOnTop),
             (LocalShortcut::FocusSearch, 'F', &FocusSearch),
         ];
