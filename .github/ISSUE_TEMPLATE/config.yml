@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 보안 취약점 비공개 제보
+    url: https://github.com/imhonglu/sticky-memo/security/advisories/new
+    about: 보안 취약점은 공개 이슈에 작성하지 말고 SECURITY.md의 안내에 따라 비공개로 제보해 주세요.
