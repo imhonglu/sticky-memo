@@ -10,6 +10,8 @@ use gpui_kit::{
     px, rems,
 };
 
+use sticky_memo_domain::BodyFontSize;
+
 use super::{layout, palette::StickyThemeColors, radius, space, typography};
 
 /// 메모 종이의 밝기에 따라 독립적인 편집기 색상과 구문 강조 규칙을 선택합니다.
@@ -36,7 +38,25 @@ pub(crate) fn sticky_editor_style(theme: &StickyThemeColors) -> InputEditorStyle
     }
 }
 
-fn markdown_heading(level: u8, text: Hsla, muted_text: Hsla) -> StyleRefinement {
+fn markdown_scale(scale: typography::TypeScale, body_size: BodyFontSize) -> typography::TypeScale {
+    // 기본 프리셋은 H3·H5의 홀수 행간까지 기존 서식을 유지합니다.
+    if body_size == BodyFontSize::Medium {
+        return scale;
+    }
+    let ratio = body_size.scale_ratio();
+    typography::TypeScale {
+        size: (scale.size * ratio).round(),
+        line_height: (scale.line_height * ratio / space::XXS).round() * space::XXS,
+        ..scale
+    }
+}
+
+fn markdown_heading(
+    level: u8,
+    text: Hsla,
+    muted_text: Hsla,
+    body_size: BodyFontSize,
+) -> StyleRefinement {
     let (scale, top, bottom, color) = match level {
         1 => (typography::MD_H1, space::MD, space::XS, text),
         2 => (typography::MD_H2, space::MD, space::XXS, text),
@@ -45,6 +65,7 @@ fn markdown_heading(level: u8, text: Hsla, muted_text: Hsla) -> StyleRefinement 
         5 => (typography::MD_H5, space::XS, space::XXS, text),
         _ => (typography::MD_H6, space::XS, space::XXS, muted_text),
     };
+    let scale = markdown_scale(scale, body_size);
     StyleRefinement::default()
         .text_size(px(scale.size))
         .line_height(px(scale.line_height))
@@ -55,9 +76,13 @@ fn markdown_heading(level: u8, text: Hsla, muted_text: Hsla) -> StyleRefinement 
 }
 
 /// 메모 테마에 맞춰 마크다운 미리보기 스타일을 구성합니다.
-pub(crate) fn sticky_markdown_style(theme: &StickyThemeColors) -> TextViewStyle {
+pub(crate) fn sticky_markdown_style(
+    theme: &StickyThemeColors,
+    body_size: BodyFontSize,
+) -> TextViewStyle {
     let text = theme.text;
     let muted_text = theme.muted_text;
+    let code = markdown_scale(typography::CODE, body_size);
     let bordered = StyleRefinement::default()
         .border_1()
         .border_color(theme.border)
@@ -69,7 +94,7 @@ pub(crate) fn sticky_markdown_style(theme: &StickyThemeColors) -> TextViewStyle 
         .with_link_hover(theme.link_hover)
         .with_selection(theme.selection)
         .with_border(theme.border)
-        .with_heading(move |level| markdown_heading(level, text, muted_text))
+        .with_heading(move |level| markdown_heading(level, text, muted_text, body_size))
         .with_paragraph_gap(rems(layout::MARKDOWN_PARAGRAPH_GAP_REMS))
         .with_blockquote_style(
             StyleRefinement::default()
@@ -89,8 +114,8 @@ pub(crate) fn sticky_markdown_style(theme: &StickyThemeColors) -> TextViewStyle 
                 .bg(theme.surface_subtle)
                 .px(px(space::LG))
                 .py(px(space::MD))
-                .text_size(px(typography::CODE.size))
-                .line_height(px(typography::CODE.line_height)),
+                .text_size(px(code.size))
+                .line_height(px(code.line_height)),
         )
         .with_inline_code(HighlightStyle {
             background_color: Some(theme.surface_subtle),
@@ -100,7 +125,7 @@ pub(crate) fn sticky_markdown_style(theme: &StickyThemeColors) -> TextViewStyle 
             StyleRefinement::default()
                 .rounded(px(radius::CONTROL))
                 .px(px(space::XS))
-                .text_size(px(typography::CODE.size)),
+                .text_size(px(code.size)),
         )
         .with_table(bordered.bg(theme.background))
         .with_table_head(
@@ -124,7 +149,7 @@ mod tests {
     fn markdown_surfaces_preserve_table_hover_and_inline_line_height() {
         for color in StickyColor::ALL {
             let theme = sticky_theme(color);
-            let style = sticky_markdown_style(&theme);
+            let style = sticky_markdown_style(&theme, BodyFontSize::Medium);
             let subtle = Some(theme.surface_subtle.into());
             assert_eq!(style.paragraph_gap(), rems(0.625));
             assert_eq!(style.link(), theme.link);
@@ -154,7 +179,7 @@ mod tests {
     fn markdown_heading_hierarchy_matches_each_paper() {
         for color in StickyColor::ALL {
             let theme = sticky_theme(color);
-            let style = sticky_markdown_style(&theme);
+            let style = sticky_markdown_style(&theme, BodyFontSize::Medium);
             for (level, size, height, weight, top, bottom) in [
                 (1, 18.0, 24.0, FontWeight::BOLD, 8.0, 4.0),
                 (2, 16.0, 22.0, FontWeight::SEMIBOLD, 8.0, 2.0),
@@ -180,6 +205,50 @@ mod tests {
                 assert_eq!(heading.padding.top, Some(px(top).into()), "H{level}");
                 assert_eq!(heading.padding.bottom, Some(px(bottom).into()), "H{level}");
             }
+        }
+    }
+
+    #[test]
+    fn markdown_scales_headings_and_code_with_body_presets() {
+        let theme = sticky_theme(StickyColor::Yellow);
+        // H1~H6과 코드의 글자 크기 및 행간을 프리셋별로 확인합니다.
+        let expected: [(BodyFontSize, [u8; 7], [u8; 7]); 4] = [
+            (
+                BodyFontSize::Small,
+                [17, 15, 14, 13, 12, 12, 12],
+                [22, 20, 20, 18, 18, 16, 18],
+            ),
+            (
+                BodyFontSize::Medium,
+                [18, 16, 15, 14, 13, 13, 13],
+                [24, 22, 21, 20, 19, 18, 20],
+            ),
+            (
+                BodyFontSize::Large,
+                [21, 18, 17, 16, 15, 15, 15],
+                [28, 26, 24, 22, 22, 20, 22],
+            ),
+            (
+                BodyFontSize::ExtraLarge,
+                [23, 21, 19, 18, 17, 17, 17],
+                [30, 28, 28, 26, 24, 24, 26],
+            ),
+        ];
+        for (size, sizes, heights) in expected {
+            let style = sticky_markdown_style(&theme, size);
+            let headings = (1..=6).map(|level| style.heading(level).text);
+            let blocks = headings.chain([style.code_block().text.clone()]);
+            for ((text, font), height) in blocks.zip(sizes).zip(heights) {
+                assert_eq!(text.font_size, Some(px(f32::from(font)).into()), "{size}");
+                assert_eq!(
+                    text.line_height,
+                    Some(px(f32::from(height)).into()),
+                    "{size}"
+                );
+            }
+            let inline = &style.inline_code_style().text;
+            assert_eq!(inline.font_size, style.code_block().text.font_size);
+            assert!(inline.line_height.is_none());
         }
     }
 

@@ -2,7 +2,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::StorageError;
 
-const CURRENT_SCHEMA_VERSION: i64 = 1;
+const CURRENT_SCHEMA_VERSION: i64 = 2;
 
 /// 지원하는 스키마 버전까지 마이그레이션합니다.
 ///
@@ -13,8 +13,11 @@ pub(crate) fn run_migrations(conn: &mut Connection) -> Result<(), StorageError> 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_one(None, "user_version")?;
     match version {
-        0 => {
-            tx.execute_batch(V1)?;
+        0 | 1 => {
+            if version == 0 {
+                tx.execute_batch(V1)?;
+            }
+            tx.execute_batch(V2)?;
             tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         }
         CURRENT_SCHEMA_VERSION => {}
@@ -63,13 +66,27 @@ WHEN old.body IS NOT new.body OR old.rowid != new.rowid BEGIN
 END;
 ";
 
+const V2: &str = "
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+);
+";
+
 #[cfg(test)]
 mod tests {
+    use time::OffsetDateTime;
+
+    use sticky_memo_domain::{AppSettings, BodyFontSize, Note, StickyColor};
+
     use super::*;
+    use crate::{
+        NoteRepository, SettingsRepository, SqliteNoteRepository, test_temp_dir::TestTempDir,
+    };
 
     #[test]
     fn unsupported_versions_preserve_version_schema_and_data() {
-        for version in [2_i64, -1] {
+        for version in [CURRENT_SCHEMA_VERSION + 1, -1] {
             let mut conn = Connection::open_in_memory().unwrap();
             conn.execute_batch("CREATE TABLE existing(x); INSERT INTO existing VALUES (42);")
                 .unwrap();
@@ -98,6 +115,49 @@ mod tests {
     }
 
     #[test]
+    fn v1_upgrade_preserves_notes_and_fts_and_supports_settings() -> Result<(), StorageError> {
+        let dir = TestTempDir::new();
+        let path = dir.path().join("v1.sqlite");
+        let mut conn = Connection::open(&path)?;
+        conn.execute_batch(V1)?;
+        conn.pragma_update(None, "user_version", 1)?;
+        let note = Note::new(
+            "주간 회의록 정리",
+            StickyColor::Mint,
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        conn.execute(
+            "INSERT INTO notes(id, body, color, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)",
+            rusqlite::params![
+                note.id.to_string(),
+                note.body,
+                note.color.as_str(),
+                "1970-01-01T00:00:00Z"
+            ],
+        )?;
+
+        run_migrations(&mut conn)?;
+        assert_eq!(conn.pragma_query_one::<i64>(None, "user_version")?, 2);
+        let indexed_id: String = conn.query_row(
+            "SELECT notes.id FROM notes JOIN notes_fts ON notes.rowid = notes_fts.rowid
+             WHERE notes_fts MATCH '회의록'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(indexed_id, note.id.to_string());
+        drop(conn);
+
+        let repo = SqliteNoteRepository::open(&path)?;
+        assert_eq!(repo.get(note.id)?, Some(note));
+        assert_eq!(repo.load_settings()?, AppSettings::default());
+        let settings = AppSettings::default().with_body_font_size(BodyFontSize::Large);
+        repo.save_settings(&settings)?;
+        assert_eq!(repo.load_settings()?, settings);
+        Ok(())
+    }
+
+    #[test]
     fn rerunning_preserves_indexed_notes() {
         let mut conn = Connection::open_in_memory().unwrap();
         run_migrations(&mut conn).unwrap();
@@ -109,7 +169,7 @@ mod tests {
         run_migrations(&mut conn).unwrap();
         assert_eq!(
             conn.pragma_query_one::<i64>(None, "user_version").unwrap(),
-            1
+            CURRENT_SCHEMA_VERSION
         );
         let count: i64 = conn
             .query_row(

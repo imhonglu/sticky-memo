@@ -38,6 +38,8 @@ pub(super) enum StoreErrorKind {
     Search,
     /// 자동 실행 설정을 조회하거나 변경하지 못했습니다.
     AutoStart,
+    /// 본문 글꼴과 크기 설정을 불러오거나 저장하지 못했습니다.
+    Settings,
     /// 메모 창의 고정 상태를 적용하거나 저장하지 못했습니다.
     Pin(NoteId),
     /// 메모 식별자와 실패한 작업을 함께 기록합니다.

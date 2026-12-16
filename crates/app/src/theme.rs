@@ -3,6 +3,7 @@
 mod buttons;
 mod contrast;
 mod editor;
+pub(crate) mod fonts;
 mod palette;
 
 use gpui_kit::{
@@ -67,7 +68,7 @@ pub(crate) mod layout {
 
     pub(crate) const POPOVER_COMPACT_PADDING: f32 = space::MD;
     pub(crate) const POPOVER_PADDING: f32 = space::LG;
-    pub(crate) const SETTINGS_POPOVER_WIDTH: f32 = 264.0;
+    pub(crate) const SETTINGS_POPOVER_WIDTH: f32 = 304.0;
     pub(crate) const CONFIRM_POPOVER_MIN_WIDTH: f32 = 200.0;
 
     pub(crate) const BANNER_X: f32 = space::MD_PLUS;
@@ -88,6 +89,8 @@ pub(crate) mod layout {
 /// 마크다운과 두 창의 역할별 글자 크기, 행간, 굵기를 정의합니다.
 pub(crate) mod typography {
     use gpui_kit::FontWeight;
+
+    use sticky_memo_domain::BodyFontSize;
 
     #[derive(Debug, Clone, Copy, PartialEq)]
     pub(crate) struct TypeScale {
@@ -113,7 +116,12 @@ pub(crate) mod typography {
     pub(crate) const MD_H5: TypeScale = TypeScale::new(13.0, 19.0, FontWeight::SEMIBOLD);
     pub(crate) const MD_H6: TypeScale = TypeScale::new(13.0, 18.0, FontWeight::SEMIBOLD);
 
-    pub(crate) const BODY: TypeScale = TypeScale::new(14.0, 22.0, FontWeight::NORMAL);
+    /// 본문 프리셋의 글자 크기와 행간을 함께 적용합니다.
+    pub(crate) const fn body_scale(size: BodyFontSize) -> TypeScale {
+        TypeScale::new(size.px(), size.line_height(), FontWeight::NORMAL)
+    }
+
+    pub(crate) const BODY: TypeScale = body_scale(BodyFontSize::Medium);
     pub(crate) const CODE: TypeScale = TypeScale::new(13.0, 20.0, FontWeight::NORMAL);
     pub(crate) const TITLE: TypeScale = TypeScale::new(14.0, 20.0, FontWeight::SEMIBOLD);
     pub(crate) const LABEL: TypeScale = TypeScale::new(13.0, 19.0, FontWeight::SEMIBOLD);
@@ -131,9 +139,29 @@ pub(crate) fn sync_system_appearance_if_changed(window: &mut Window, cx: &mut Ap
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{component::TITLE_BAR_HEIGHT, px};
+    use gpui_kit::{FontWeight, component::TITLE_BAR_HEIGHT, px};
+
+    use sticky_memo_domain::BodyFontSize;
 
     use super::{layout, radius, space, typography};
+
+    #[test]
+    fn body_scale_uses_preset_metrics_and_normal_weight() {
+        assert_eq!(
+            typography::BODY,
+            typography::body_scale(BodyFontSize::Medium)
+        );
+        for size in BodyFontSize::ALL {
+            assert_eq!(
+                typography::body_scale(size),
+                typography::TypeScale {
+                    size: size.px(),
+                    line_height: size.line_height(),
+                    weight: FontWeight::NORMAL,
+                }
+            );
+        }
+    }
 
     #[test]
     fn title_bar_and_radius_hierarchy_match_design_spec() {

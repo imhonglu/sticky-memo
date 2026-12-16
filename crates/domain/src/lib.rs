@@ -9,6 +9,7 @@ mod error;
 mod markdown;
 mod note;
 mod note_id;
+pub mod settings;
 mod window;
 
 pub use color::StickyColor;
@@ -19,6 +20,7 @@ pub use markdown::{
 };
 pub use note::{Note, NoteFilter, NotePatch};
 pub use note_id::NoteId;
+pub use settings::{AppSettings, BodyFontSize, ParseBodyFontSizeError};
 pub use window::{
     DEFAULT_STICKY_HEIGHT, DEFAULT_STICKY_WIDTH, MIN_STICKY_HEIGHT, MIN_STICKY_WIDTH, MonitorRect,
     WindowBounds, clamp_bounds_to_monitors, target_monitor_index,

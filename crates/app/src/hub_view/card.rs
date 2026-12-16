@@ -77,6 +77,7 @@ impl NoteHubView {
         opened: bool,
         pinned: bool,
         now: OffsetDateTime,
+        body_font_family: Option<&str>,
         hub: &HubSurface,
         cx: &Context<'_, Self>,
     ) -> impl IntoElement + use<> {
@@ -99,6 +100,9 @@ impl NoteHubView {
             .when(!preview.is_empty(), |card| {
                 card.child(
                     text_box(typography::BODY_SM, hub.secondary_text)
+                        .when_some(body_font_family, |el, family| {
+                            el.font_family(family.to_owned())
+                        })
                         .mt(px(space::XS))
                         .truncate()
                         .child(preview),

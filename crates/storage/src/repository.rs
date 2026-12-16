@@ -1,8 +1,8 @@
-//! 메모 조회와 변경, 휴지통 처리에 관한 저장소 계약을 정의합니다.
+//! 메모 관리와 앱 설정에 관한 저장소 계약을 정의합니다.
 
 use time::OffsetDateTime;
 
-use sticky_memo_domain::{Note, NoteFilter, NoteId, NotePatch};
+use sticky_memo_domain::{AppSettings, Note, NoteFilter, NoteId, NotePatch};
 
 use crate::error::StorageError;
 
@@ -107,4 +107,34 @@ pub trait NoteRepository {
     ///
     /// 메모가 없으면 [`StorageError::NoteNotFound`], 삭제에 실패하면 [`StorageError::Sqlite`]를 반환합니다.
     fn purge(&self, id: NoteId) -> Result<(), StorageError>;
+}
+
+/// 모든 메모에서 공유하는 [`AppSettings`]의 조회와 저장을 정의합니다.
+///
+/// # Examples
+///
+/// ```rust
+/// use sticky_memo_domain::BodyFontSize;
+/// use sticky_memo_storage::{SettingsRepository, SqliteNoteRepository, StorageError};
+///
+/// let repo = SqliteNoteRepository::open_in_memory()?;
+/// let settings = repo.load_settings()?.with_body_font_size(BodyFontSize::Large);
+/// repo.save_settings(&settings)?;
+/// assert_eq!(repo.load_settings()?, settings);
+/// # Ok::<(), StorageError>(())
+/// ```
+pub trait SettingsRepository {
+    /// 저장된 설정을 읽고 누락되거나 유효하지 않은 항목에만 기본값을 적용합니다.
+    ///
+    /// # Errors
+    ///
+    /// 설정 조회에 실패하면 [`StorageError::Sqlite`]를 반환합니다.
+    fn load_settings(&self) -> Result<AppSettings, StorageError>;
+
+    /// 글꼴 이름과 크기를 한 번에 저장하며 이름이 `None`이면 시스템 기본 글꼴로 복원합니다.
+    ///
+    /// # Errors
+    ///
+    /// 설정을 저장하거나 트랜잭션을 완료하지 못하면 [`StorageError::Sqlite`]를 반환합니다.
+    fn save_settings(&self, settings: &AppSettings) -> Result<(), StorageError>;
 }

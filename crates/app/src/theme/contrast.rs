@@ -42,7 +42,7 @@ fn indicator_color(swatch: Hsla, backgrounds: &[Hsla]) -> Hsla {
 
 #[cfg(test)]
 mod tests {
-    use sticky_memo_domain::StickyColor;
+    use sticky_memo_domain::{BodyFontSize, StickyColor};
 
     use super::*;
     use crate::theme::{
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn markdown_and_editor_keep_contrast_on_every_note() {
         for (color, theme) in test_paper_themes() {
-            let style = sticky_markdown_style(&theme);
+            let style = sticky_markdown_style(&theme, BodyFontSize::Medium);
             let editor = sticky_editor_style(&theme);
             assert_eq!(style.is_dark(), theme.is_dark);
             assert_eq!(style.selection(), editor.selection);
@@ -137,6 +137,22 @@ mod tests {
                 editor.background.blend(editor.selection),
                 4.5,
             );
+        }
+    }
+
+    #[test]
+    fn markdown_text_keeps_contrast_at_every_body_size() {
+        for (color, theme) in test_paper_themes() {
+            for size in BodyFontSize::ALL {
+                let style = sticky_markdown_style(&theme, size);
+                let text = style.foreground();
+                assert_contrast((color, size, "본문"), text, theme.background, 4.5);
+                assert_contrast((color, size, "코드"), text, style.code_background(), 4.5);
+                for level in 1..=6 {
+                    let ink = style.heading(level).text.color.unwrap_or(text);
+                    assert_contrast((color, size, level), ink, theme.background, 4.5);
+                }
+            }
         }
     }
 
