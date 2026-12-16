@@ -80,8 +80,7 @@ impl StickyNoteView {
     }
 
     fn pending_edit(&self, scope: SaveScope, cx: &App) -> Option<PendingEdit> {
-        self.save_state
-            .pending(scope, || self.editor.read(cx).text().to_string())
+        self.save_state.pending(scope, || self.current_body(cx))
     }
 
     /// 두 타이머를 취소하고 아직 저장하지 않은 변경만 반환합니다.
@@ -129,7 +128,7 @@ impl StickyNoteView {
         self.body_task = None;
         self.bounds_task = None;
         let bounds = current_bounds(window).or(self.save_state.pending_bounds());
-        let closed = if self.editor.read(cx).value().trim().is_empty() {
+        let closed = if self.current_body(cx).trim().is_empty() {
             self.store.update(cx, |store, cx| {
                 store.purge_empty_sticky_window(self.note_id, cx)
             })

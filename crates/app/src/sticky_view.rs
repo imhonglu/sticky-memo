@@ -1,40 +1,44 @@
-//! 메모 창의 편집기와 미리보기, 저장 타이머를 조율합니다.
+//! 메모 창의 블록·원문 편집기, 저장 타이머를 조율합니다.
 
 mod color_popover;
 mod editor;
+mod format_bar;
 mod header;
 mod persistence;
 mod save;
 mod status;
+mod wysiwyg;
 
 use std::fmt;
 
 use gpui_kit::{
-    Entity, FocusHandle, SharedString, Subscription, Task, Window,
-    base::{
-        TextView,
-        input::{Textarea, TextareaState},
-    },
+    Entity, FocusHandle, Subscription, Task, Window,
+    base::input::{Textarea, TextareaState},
     div,
     prelude::*,
     px,
 };
 
-use sticky_memo_domain::{Note, NoteId, derive_title};
+use sticky_memo_domain::{InlineFormat, Note, NoteId, derive_title};
 
 pub(crate) use self::save::PendingEdit;
-use self::{save::EditorSaveState, status::ActionError};
+use self::{
+    format_bar::FontPicker, save::EditorSaveState, status::ActionError, wysiwyg::WysiwygEditor,
+};
 use crate::{
     app_state::AppStore,
-    shortcuts::{NewStickyNote, ShowNoteList, ToggleAlwaysOnTop, TogglePreview},
-    theme::{self, layout, sticky_editor_style, typography},
+    shortcuts::{
+        NewStickyNote, ShowNoteList, ToggleAlwaysOnTop, ToggleBold, ToggleItalic, TogglePreview,
+        ToggleUnderline,
+    },
+    theme::{self, sticky_editor_style, typography},
 };
 
 fn sticky_window_title(title: &str) -> String {
     format!("{title} - Sticky Memo")
 }
 
-/// 개별 메모의 편집과 마크다운 미리보기를 담당합니다.
+/// 개별 메모의 블록 편집과 마크다운 원문 편집을 담당합니다.
 pub(crate) struct StickyNoteView {
     store: Entity<AppStore>,
     note_id: NoteId,
@@ -42,7 +46,9 @@ pub(crate) struct StickyNoteView {
     editor: Entity<TextareaState>,
     color_editor: color_popover::ColorEditorState,
     focus: FocusHandle,
-    preview_body: Option<SharedString>,
+    wysiwyg: WysiwygEditor,
+    raw_mode: bool,
+    font_picker: FontPicker,
     save_state: EditorSaveState,
     body_task: Option<Task<()>>,
     bounds_task: Option<Task<()>>,
@@ -54,7 +60,7 @@ impl fmt::Debug for StickyNoteView {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StickyNoteView")
             .field("note_id", &self.note_id)
-            .field("preview_mode", &self.preview_body.is_some())
+            .field("raw_mode", &self.raw_mode)
             .finish_non_exhaustive()
     }
 }
@@ -73,7 +79,14 @@ impl StickyNoteView {
             .map_or_else(|| derive_title(""), Note::title);
         let title = sticky_window_title(&note_title);
         window.set_window_title(&title);
-        let (editor, edits) = Self::new_editor(&store, note_id, window, cx);
+        let body = store
+            .read(cx)
+            .note(note_id)
+            .map_or("", |note| note.body.as_str())
+            .to_owned();
+        let (wysiwyg, [block_edits, composition]) = WysiwygEditor::new(&body, window, cx);
+        let (editor, edits) = Self::new_editor(body, window, cx);
+        let (font_picker, font_changes) = FontPicker::new(window, cx);
         let color_editor = color_popover::ColorEditorState::new(window, cx);
         let changes = cx.observe(&store, |_, _, cx| cx.notify());
         let appearance = window.observe_window_appearance(theme::sync_system_appearance_if_changed);
@@ -84,7 +97,6 @@ impl StickyNoteView {
                 .update(cx, |this, cx| this.close(window, cx))
                 .unwrap_or(true)
         });
-        editor.update(cx, |editor, cx| editor.focus(window, cx));
         Self {
             store,
             note_id,
@@ -92,12 +104,22 @@ impl StickyNoteView {
             editor,
             color_editor,
             focus: cx.focus_handle(),
-            preview_body: None,
+            wysiwyg,
+            raw_mode: false,
+            font_picker,
             save_state: EditorSaveState::default(),
             body_task: None,
             bounds_task: None,
             action_error: None,
-            _subscriptions: vec![edits, changes, appearance, moved],
+            _subscriptions: vec![
+                edits,
+                block_edits,
+                composition,
+                font_changes,
+                changes,
+                appearance,
+                moved,
+            ],
         }
     }
 
@@ -133,27 +155,22 @@ impl Render for StickyNoteView {
         let body = div()
             .flex_1()
             .min_h_0()
+            .on_action(cx.listener(|this, _: &ToggleBold, window, cx| {
+                this.apply_inline_format(InlineFormat::Bold, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleItalic, window, cx| {
+                this.apply_inline_format(InlineFormat::Italic, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleUnderline, window, cx| {
+                this.apply_inline_format(InlineFormat::Underline, window, cx);
+            }))
             .bg(theme.background)
             .text_size(px(scale.size))
             .line_height(px(scale.line_height))
             .font_weight(scale.weight)
             .when_some(settings.body_font_family.clone(), Styled::font_family)
             .text_color(theme.text);
-        let body = if let Some(preview) = &self.preview_body {
-            body.id("preview-scroll")
-                .px(px(layout::STICKY_BODY_X))
-                .py(px(layout::STICKY_BODY_Y))
-                .overflow_y_scroll()
-                .child(
-                    TextView::markdown("markdown", preview.clone())
-                        .style(theme::sticky_markdown_style(
-                            &theme,
-                            settings.body_font_size,
-                        ))
-                        .on_task_toggle(cx.listener(Self::toggle_task)),
-                )
-                .into_any_element()
-        } else {
+        let body = if self.raw_mode {
             self.editor.update(cx, |editor, _| {
                 editor.set_editor_style(sticky_editor_style(&theme));
             });
@@ -165,6 +182,8 @@ impl Render for StickyNoteView {
                     .child(Textarea::new(&self.editor)),
             )
             .into_any_element()
+        } else {
+            self.wysiwyg_body(body, &theme, settings.body_font_size, cx)
         };
         let root = div()
             .size_full()
@@ -182,7 +201,8 @@ impl Render for StickyNoteView {
             .bg(theme.background)
             .text_color(theme.text)
             .child(header)
-            .child(body);
+            .child(body)
+            .child(self.format_bar(&theme, &settings, cx));
         self.with_status(root, &theme, stats, cx)
     }
 }
