@@ -25,7 +25,7 @@ fn danger_colors(is_dark: bool) -> DangerColors {
     } else {
         let tint = palette_color(0xB9_1C_1C);
         DangerColors {
-            foreground: palette_color(0x99_1B_1B),
+            foreground: palette_color(0x7F_1D_1D),
             bg: tint.opacity(0.08),
             active_bg: tint.opacity(0.14),
             border: tint.opacity(0.24),
@@ -119,7 +119,7 @@ pub(crate) struct StickyThemeColors {
 impl StickyThemeColors {
     /// 오류 상태바에 바로 적용할 불투명 배경색을 반환합니다.
     pub(crate) fn error_surface(&self) -> Hsla {
-        // Graphite는 더 어두운 헤더에 합성해 버튼 활성 상태에서도 대비를 확보합니다.
+        // 다크 종이는 더 어두운 헤더에 합성해 버튼 활성 상태에서도 대비를 확보합니다.
         let base = if self.is_dark {
             self.header
         } else {
@@ -144,76 +144,71 @@ struct StickyPalette {
 /// 화면에 표시할 한국어 색상 이름을 반환합니다.
 pub(crate) fn color_label(color: StickyColor) -> &'static str {
     match color {
-        StickyColor::Yellow => "노랑",
-        StickyColor::Mint => "민트",
-        StickyColor::Sky => "하늘",
+        StickyColor::Yellow => "크림",
+        StickyColor::Mint => "세이지",
+        StickyColor::Sky => "미스트",
         StickyColor::Lavender => "라벤더",
         StickyColor::Rose => "로즈",
-        StickyColor::Graphite => "그래파이트",
+        StickyColor::Graphite => "스톤",
     }
-}
-
-/// 어두운 배경을 사용하는지 확인합니다.
-const fn is_dark(color: StickyColor) -> bool {
-    matches!(color, StickyColor::Graphite)
 }
 
 /// 이 색상에 대응하는 메모 팔레트를 반환합니다.
 const fn palette(color: StickyColor) -> StickyPalette {
     match color {
         StickyColor::Yellow => StickyPalette {
-            background: 0xFF_F8_D6,
-            header: 0xFD_EC_A8,
-            surface_subtle: 0xF7_E8_B0,
-            border: 0xE4_CE_7B,
-            text: 0x2B_22_08,
-            muted_text: 0x6E_5D_2B,
-            swatch: 0xEA_B9_38,
+            background: 0xF3_EE_DC,
+            header: 0xEA_E3_CB,
+            surface_subtle: 0xEC_E6_D1,
+            border: 0xD5_CC_B2,
+            text: 0x2B_25_18,
+            muted_text: 0x5C_53_3D,
+            swatch: 0xC9_B4_7C,
         },
         StickyColor::Mint => StickyPalette {
-            background: 0xE8_F8_EA,
-            header: 0xCB_EF_D1,
-            surface_subtle: 0xD3_EE_D8,
-            border: 0xA7_D8_B0,
-            text: 0x0F_29_17,
-            muted_text: 0x36_63_43,
-            swatch: 0x4E_C0_6A,
+            background: 0xDF_E5_D8,
+            header: 0xD4_DC_CB,
+            surface_subtle: 0xD7_DF_CE,
+            border: 0xBD_C7_B3,
+            text: 0x1D_29_1C,
+            muted_text: 0x45_56_44,
+            swatch: 0x8C_A5_84,
         },
         StickyColor::Sky => StickyPalette {
-            background: 0xE8_F4_FF,
-            header: 0xC8_E3_FD,
-            surface_subtle: 0xD1_E7_FC,
-            border: 0xA3_CC_F2,
-            text: 0x0E_25_38,
-            muted_text: 0x36_5E_7F,
-            swatch: 0x4A_A3_F0,
+            background: 0xE2_E8_EB,
+            header: 0xD6_DF_E4,
+            surface_subtle: 0xD9_E1_E6,
+            border: 0xBD_C9_D0,
+            text: 0x1A_26_2E,
+            muted_text: 0x43_54_5F,
+            swatch: 0x82_A0_B2,
         },
         StickyColor::Lavender => StickyPalette {
-            background: 0xF3_EC_FF,
-            header: 0xE0_D0_FD,
-            surface_subtle: 0xE5_D8_FC,
-            border: 0xC5_AE_EB,
-            text: 0x24_15_40,
-            muted_text: 0x57_44_7D,
-            swatch: 0x9A_78_EE,
+            background: 0xE5_DF_E7,
+            header: 0xDA_D2_DD,
+            surface_subtle: 0xDD_D6_E0,
+            border: 0xC4_B9_C8,
+            text: 0x26_1E_2B,
+            muted_text: 0x52_46_5B,
+            swatch: 0x9C_89_A8,
         },
         StickyColor::Rose => StickyPalette {
-            background: 0xFD_EB_F1,
-            header: 0xF8_CC_D9,
-            surface_subtle: 0xF9_D6_E2,
-            border: 0xE5_A9_BE,
-            text: 0x38_11_20,
-            muted_text: 0x7A_3E_54,
-            swatch: 0xE8_6B_98,
+            background: 0xEA_DD_E0,
+            header: 0xE0_D0_D4,
+            surface_subtle: 0xE3_D4_D8,
+            border: 0xCA_B5_BB,
+            text: 0x2E_1D_22,
+            muted_text: 0x5E_45_4D,
+            swatch: 0xB8_89_96,
         },
         StickyColor::Graphite => StickyPalette {
-            background: 0x2B_2B_2E,
-            header: 0x22_22_25,
-            surface_subtle: 0x34_34_39,
-            border: 0x42_42_48,
-            text: 0xF4_F4_F6,
-            muted_text: 0xA6_A6_B0,
-            swatch: 0x5E_5E_68,
+            background: 0xE5_E2_DD,
+            header: 0xDA_D6_D0,
+            surface_subtle: 0xDD_D9_D3,
+            border: 0xC5_BF_B7,
+            text: 0x27_24_20,
+            muted_text: 0x55_50_49,
+            swatch: 0x9E_95_8A,
         },
     }
 }
@@ -225,10 +220,12 @@ pub(super) fn palette_color(value: u32) -> Hsla {
     hsla(color.h, color.s, color.l, color.a)
 }
 
-/// 메모 색상과 명도에 맞춰 테마 색상을 구성합니다.
+/// 내장 종이 6색에는 모두 라이트 테마를 적용합니다.
 pub(crate) fn sticky_theme(color: StickyColor) -> StickyThemeColors {
-    let palette = palette(color);
-    let is_dark = is_dark(color);
+    sticky_theme_from_palette(palette(color), false)
+}
+
+fn sticky_theme_from_palette(palette: StickyPalette, is_dark: bool) -> StickyThemeColors {
     let text = palette_color(palette.text);
     let muted_text = palette_color(palette.muted_text);
     let (overlay, hover, active, tint) = if is_dark {
@@ -261,6 +258,29 @@ pub(crate) fn sticky_theme(color: StickyColor) -> StickyThemeColors {
     }
 }
 
+/// 내장 색상과 독립적으로 다크 종이의 상호작용과 대비를 검증합니다.
+#[cfg(test)]
+fn dark_test_theme() -> StickyThemeColors {
+    let palette = StickyPalette {
+        background: 0x2B_2B_2E,
+        header: 0x22_22_25,
+        surface_subtle: 0x34_34_39,
+        border: 0x42_42_48,
+        text: 0xF4_F4_F6,
+        muted_text: 0xA6_A6_B0,
+        swatch: 0x5E_5E_68,
+    };
+    sticky_theme_from_palette(palette, true)
+}
+
+#[cfg(test)]
+pub(super) fn test_paper_themes() -> impl Iterator<Item = (&'static str, StickyThemeColors)> {
+    StickyColor::ALL
+        .into_iter()
+        .map(|color| (color_label(color), sticky_theme(color)))
+        .chain([("다크", dark_test_theme())])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,58 +288,51 @@ mod tests {
     #[test]
     fn colors_have_korean_labels() {
         for (color, label) in [
-            (StickyColor::Yellow, "노랑"),
-            (StickyColor::Mint, "민트"),
-            (StickyColor::Sky, "하늘"),
+            (StickyColor::Yellow, "크림"),
+            (StickyColor::Mint, "세이지"),
+            (StickyColor::Sky, "미스트"),
             (StickyColor::Lavender, "라벤더"),
             (StickyColor::Rose, "로즈"),
-            (StickyColor::Graphite, "그래파이트"),
+            (StickyColor::Graphite, "스톤"),
         ] {
             assert_eq!(color_label(color), label, "{color:?}");
         }
     }
 
     #[test]
-    fn only_graphite_is_dark() {
+    fn builtin_papers_use_light_interaction_colors() {
         for color in StickyColor::ALL {
-            assert_eq!(
-                sticky_theme(color).is_dark,
-                color == StickyColor::Graphite,
-                "{color:?}"
-            );
+            let theme = sticky_theme(color);
+            assert!(!theme.is_dark, "{color:?}");
+            assert_eq!(theme.selection, theme.link.opacity(0.20));
+            assert_eq!(theme.quote_border, theme.muted_text.opacity(0.55));
+            assert_eq!(theme.hover, theme.text.opacity(0.06), "{color:?}");
+            assert_eq!(theme.active, theme.text.opacity(0.12), "{color:?}");
+            assert_eq!(theme.accent_tint, theme.text.opacity(0.18), "{color:?}");
         }
     }
 
     #[test]
-    fn interaction_colors_follow_the_paper_tone() {
-        for color in StickyColor::ALL {
-            let theme = sticky_theme(color);
-            let (overlay, hover, active, tint) = if color == StickyColor::Graphite {
-                assert_eq!(theme.selection, theme.link.opacity(0.30));
-                assert_eq!(theme.quote_border, theme.muted_text.opacity(0.65));
-                (palette_color(0xFF_FF_FF), 0.08, 0.15, 0.22)
-            } else {
-                assert_eq!(theme.selection, theme.link.opacity(0.20));
-                assert_eq!(theme.quote_border, theme.muted_text.opacity(0.55));
-                (theme.text, 0.06, 0.12, 0.18)
-            };
-            assert_eq!(theme.hover, overlay.opacity(hover), "{color:?}");
-            assert_eq!(theme.active, overlay.opacity(active), "{color:?}");
-            assert_eq!(theme.accent_tint, overlay.opacity(tint), "{color:?}");
-        }
+    fn dark_paper_uses_dark_interaction_colors() {
+        let theme = dark_test_theme();
+        let white = palette_color(0xFF_FF_FF);
+        assert!(theme.is_dark);
+        assert_eq!(theme.selection, theme.link.opacity(0.30));
+        assert_eq!(theme.quote_border, theme.muted_text.opacity(0.65));
+        assert_eq!(theme.hover, white.opacity(0.08));
+        assert_eq!(theme.active, white.opacity(0.15));
+        assert_eq!(theme.accent_tint, white.opacity(0.22));
     }
 
     #[test]
     fn hub_and_papers_share_danger_colors_by_tone() {
-        for color in StickyColor::ALL {
-            let theme = sticky_theme(color);
-            let dark = color == StickyColor::Graphite;
-            let hub = hub_surface(dark);
-            let (tint, fill, active, border, base) = if dark {
+        for (_, theme) in test_paper_themes() {
+            let hub = hub_surface(theme.is_dark);
+            let (tint, fill, active, border, base) = if theme.is_dark {
                 assert_eq!(theme.danger, palette_color(0xFC_A5_A5));
                 (palette_color(0xF8_71_71), 0.14, 0.18, 0.30, theme.header)
             } else {
-                assert_eq!(theme.danger, palette_color(0x99_1B_1B));
+                assert_eq!(theme.danger, palette_color(0x7F_1D_1D));
                 (
                     palette_color(0xB9_1C_1C),
                     0.08,
@@ -341,8 +354,7 @@ mod tests {
 
     #[test]
     fn palettes_have_valid_channels_and_distinct_text() {
-        for color in StickyColor::ALL {
-            let t = sticky_theme(color);
+        for (_, t) in test_paper_themes() {
             assert_ne!(t.background, t.text);
             for c in [
                 t.background,
