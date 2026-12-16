@@ -1,4 +1,4 @@
-//! `SQLite` 연결과 트랜잭션을 관리하고 메모 저장소를 구현합니다.
+//! `SQLite` 연결과 트랜잭션을 관리하고 메모와 앱 설정 저장소를 구현합니다.
 
 mod row;
 mod search;
@@ -8,12 +8,21 @@ use std::{fmt, fs, path::Path, time::Duration};
 use rusqlite::{Connection, Row, Transaction, TransactionBehavior, params};
 use time::OffsetDateTime;
 
-use sticky_memo_domain::{Note, NoteFilter, NoteId, NotePatch, StickyColor, WindowBounds};
+use sticky_memo_domain::{
+    AppSettings, Note, NoteFilter, NoteId, NotePatch, StickyColor, WindowBounds,
+};
 
 use self::row::{format_timestamp, read_note};
-use crate::{error::StorageError, migrations::run_migrations, repository::NoteRepository};
+use crate::{
+    error::StorageError,
+    migrations::run_migrations,
+    repository::{NoteRepository, SettingsRepository},
+};
 
-/// `SQLite`로 [`NoteRepository`]를 구현하고 `FTS5 trigram` 색인으로 본문 검색을 지원합니다.
+const BODY_FONT_FAMILY_KEY: &str = "font.body_family";
+const BODY_FONT_SIZE_KEY: &str = "font.body_size";
+
+/// `SQLite`로 [`NoteRepository`]와 [`SettingsRepository`]를 구현하고 `FTS5 trigram` 색인으로 본문 검색을 지원합니다.
 ///
 /// 파일에 저장하려면 [`Self::open`]을, 메모리에서만 사용하려면 [`Self::open_in_memory`]를 호출합니다.
 #[doc(alias = "FTS5")]
@@ -238,8 +247,51 @@ impl NoteRepository for SqliteNoteRepository {
     }
 }
 
+impl SettingsRepository for SqliteNoteRepository {
+    fn load_settings(&self) -> Result<AppSettings, StorageError> {
+        // 두 값을 같은 시점에 읽으며, 키가 없는 열은 NULL로 받습니다.
+        let settings = self.conn.query_row(
+            "SELECT (SELECT value FROM app_settings WHERE key = ?1),
+                    (SELECT value FROM app_settings WHERE key = ?2)",
+            [BODY_FONT_FAMILY_KEY, BODY_FONT_SIZE_KEY],
+            |row| {
+                let family = row.get_ref(0)?.as_str().ok();
+                let size = row.get_ref(1)?.as_str().ok();
+                Ok(AppSettings {
+                    body_font_family: AppSettings::normalize_font_family(family),
+                    body_font_size: size.and_then(|s| s.parse().ok()).unwrap_or_default(),
+                })
+            },
+        )?;
+        Ok(settings)
+    }
+
+    fn save_settings(&self, settings: &AppSettings) -> Result<(), StorageError> {
+        const UPSERT: &str = "INSERT OR REPLACE INTO app_settings(key, value) VALUES (?, ?)";
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        if let Some(family) =
+            AppSettings::normalize_font_family(settings.body_font_family.as_deref())
+        {
+            tx.execute(UPSERT, [BODY_FONT_FAMILY_KEY, family.as_str()])?;
+        } else {
+            tx.execute(
+                "DELETE FROM app_settings WHERE key = ?",
+                [BODY_FONT_FAMILY_KEY],
+            )?;
+        }
+        tx.execute(
+            UPSERT,
+            [BODY_FONT_SIZE_KEY, settings.body_font_size.as_str()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use sticky_memo_domain::BodyFontSize;
+
     use super::*;
 
     const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
@@ -257,6 +309,87 @@ mod tests {
             ..NoteFilter::default()
         })
         .unwrap()
+    }
+
+    #[test]
+    fn missing_settings_use_system_font_and_medium_size() -> Result<(), StorageError> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let settings = repo.load_settings()?;
+        assert_eq!(settings.body_font_family, None);
+        assert_eq!(settings.body_font_size, BodyFontSize::Medium);
+        Ok(())
+    }
+
+    #[test]
+    fn font_settings_survive_reopening_database() -> Result<(), StorageError> {
+        let dir = crate::test_temp_dir::TestTempDir::new();
+        let path = dir.path().join("settings.sqlite");
+        let settings = AppSettings::default()
+            .with_body_font_family(Some("맑은 고딕"))
+            .with_body_font_size(BodyFontSize::ExtraLarge);
+        SqliteNoteRepository::open(&path)?.save_settings(&settings)?;
+        let repo = SqliteNoteRepository::open(&path)?;
+        assert_eq!(repo.load_settings()?, settings);
+        Ok(())
+    }
+
+    #[test]
+    fn resetting_font_family_removes_only_its_key() -> Result<(), StorageError> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let settings = AppSettings::default()
+            .with_body_font_family(Some("나눔고딕"))
+            .with_body_font_size(BodyFontSize::Small);
+        repo.save_settings(&settings)?;
+        let reset = settings.with_body_font_family(None);
+        repo.save_settings(&reset)?;
+        assert_eq!(repo.load_settings()?, reset);
+        assert!(
+            !repo
+                .conn
+                .prepare("SELECT 1 FROM app_settings WHERE key = 'font.body_family'")?
+                .exists([])?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_settings_fall_back_independently() -> Result<(), StorageError> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        repo.conn.execute(
+            "INSERT INTO app_settings VALUES ('font.body_family', '  맑은 고딕  '), ('font.body_size', '15')",
+            [],
+        )?;
+        assert_eq!(
+            repo.load_settings()?,
+            AppSettings::default().with_body_font_family(Some("맑은 고딕"))
+        );
+        repo.conn.execute(
+            "INSERT OR REPLACE INTO app_settings VALUES ('font.body_family', ?), ('font.body_size', '16')",
+            ["잘못된\n글꼴"],
+        )?;
+        assert_eq!(
+            repo.load_settings()?,
+            AppSettings::default().with_body_font_size(BodyFontSize::Large)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failed_size_write_rolls_back_font_family_change() -> Result<(), StorageError> {
+        let repo = SqliteNoteRepository::open_in_memory()?;
+        let original = AppSettings::default().with_body_font_family(Some("나눔고딕"));
+        repo.save_settings(&original)?;
+        repo.conn.execute_batch(
+            "CREATE TRIGGER reject_size BEFORE INSERT ON app_settings
+             WHEN new.key = 'font.body_size' BEGIN SELECT RAISE(ABORT, 'size'); END;",
+        )?;
+        let changed = AppSettings::default().with_body_font_size(BodyFontSize::Large);
+        assert!(matches!(
+            repo.save_settings(&changed),
+            Err(StorageError::Sqlite(_))
+        ));
+        assert_eq!(repo.load_settings()?, original);
+        Ok(())
     }
 
     #[test]
