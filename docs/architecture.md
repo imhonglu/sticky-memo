@@ -32,14 +32,16 @@ flowchart TD
 
 | 크레이트 | 소유 책임 | 금지 경계 |
 | --- | --- | --- |
-| `sticky-memo-domain` | 값 모델(`Note`, `NoteId`(UUID v7), `StickyColor`, `WindowBounds`, `MonitorRect`), 메모 상태 전이 조건, 체크리스트 집계·토글, 창 좌표 보정·모니터 선택 | 화면 표현 정책, OS API, SQL, 파일 I/O, GPUI 타입, `unsafe` |
-| `sticky-memo-storage` | `NoteRepository` 트레이트, SQLite WAL과 `busy_timeout`, `user_version` 마이그레이션, FTS5 trigram 검색, 설치형·포터블 경로 해석, `.md` 내보내기 | UI 상태, Win32 FFI, `unsafe` |
+| `sticky-memo-domain` | 값 모델(`AppSettings`, `Note`, `NoteId`(UUID v7), `StickyColor`, `WindowBounds`, `MonitorRect`), 메모 상태 전이 조건, 체크리스트 집계·토글, 창 좌표 보정·모니터 선택 | 화면 표현 정책, OS API, SQL, 파일 I/O, GPUI 타입, `unsafe` |
+| `sticky-memo-storage` | `NoteRepository`·`SettingsRepository` 트레이트, SQLite WAL과 `busy_timeout`, `user_version` 마이그레이션, FTS5 trigram 검색, 설치형·포터블 경로 해석, `.md` 내보내기 | UI 상태, Win32 FFI, `unsafe` |
 | `sticky-memo-platform` | `DesktopBridge`(트레이 `tray-icon`, 전역 단축키 `global-hotkey`, `PlatformEvent`), `AutoStart`/`OsAutoStart`(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), `SingleInstanceGuard`, `active_monitors`, `set_window_always_on_top`(`HWND_TOPMOST`) | SQL, GPUI 뷰 렌더 로직 (Win32 FFI만 제한적 `unsafe`) |
 | `sticky-memo-app` | `AppStore`(`Entity<AppStore>`), 허브 창(`NoteHubView`), 스티키 창(`StickyNoteView`), 색상·스타일, 멀티 창 동기화, 디바운스 자동 저장, 120ms 플랫폼 이벤트 폴링 브리지 | 직접 SQL 작성, 직접 Win32 FFI, `unsafe` |
 
 ### 도메인과 화면 표현
 
 `crates/domain/src`에서 `note_id.rs`는 식별자, `note.rs`는 메모와 수정·삭제·복원 가능 조건, `error.rs`는 도메인 오류를 정의합니다. `markdown/parser.rs`는 코드 블록을 제외하고 체크박스의 위치와 상태를 판별합니다. `markdown.rs`는 이 결과를 바탕으로 GFM 체크리스트를 집계하거나 토글합니다. `window.rs`는 주어진 작업 영역을 기준으로 창 좌표를 보정하고 대상 모니터를 선택합니다.
+
+[settings.rs](../crates/domain/src/settings.rs)의 `AppSettings`는 모든 메모가 공유하는 본문 글꼴과 글자 크기를 담습니다. 기본값은 시스템 기본 글꼴(`None`)과 `BodyFontSize::Medium`입니다. `BodyFontSize`는 글자 크기와 행간을 네 단계로 묶고, 저장 식별자(`13`·`14`·`16`·`18`)를 파싱할 때 지원하지 않는 값이면 `ParseBodyFontSizeError`를 반환합니다.
 
 `color.rs`는 색상 식별자와 직렬화만 담당합니다. `crates/app/src/theme.rs`와 하위 `theme/` 모듈(`palette`, `contrast`, `buttons`, `editor`)이 허브 창·스티키 창의 색상·타이포그래피·여백·반경 토큰, 다크 판정, 한국어 라벨, WCAG 대비 검증, 편집기·마크다운 스타일을 관리합니다.
 
@@ -58,6 +60,7 @@ flowchart TD
 | `crates/app/src` 모듈 | 역할 |
 | --- | --- |
 | `main.rs`, `assets.rs` | 앱을 초기화하고 의존성을 조립하며 앱 아이콘과 GPUI 기본 에셋을 제공합니다. |
+| [theme/fonts.rs](../crates/app/src/theme/fonts.rs) | `FontCatalog`는 시스템 글꼴에서 세로쓰기용·내부용·지정된 기호 전용 글꼴과 중복 이름을 제외하고 권장·기타 목록을 구성합니다. 두 목록에서 대소문자를 구분하지 않고 부분 문자열을 검색합니다. |
 | `shortcuts.rs` | 로컬 액션·키 바인딩·OS별 표시 라벨을 한곳에서 정의합니다. |
 | `relative_time.rs` | 현지 시각을 기준으로 상대 시간과 날짜를 표시합니다. |
 | `app_state.rs`, `app_state/{notes,errors,persistence}.rs` | `AppStore`는 `errors.rs`의 `StoreErrorKind`로 오류를 구분하고 `persistence.rs`에서 편집 저장·설정을 처리합니다. `NoteCatalog`는 전체 목록과 검색 결과를 분리하고 초기 로드 실패 시 환영 메모 생성을 보류합니다. |
@@ -67,6 +70,12 @@ flowchart TD
 | `sticky_view/{header,status}.rs` | 타이틀바와 삭제 확인 팝오버를 렌더링하고 상태바에 체크리스트 진행률과 저장·작업 오류를 표시합니다. |
 
 GPUI·Windows UI 회귀 방지 규칙은 [에이전트 작업 지침](../AGENTS.md#ui디자인-규칙)을, 시각 기준과 색상 토큰은 [디자인 시스템](design.md)을 따릅니다.
+
+#### 본문 설정 저장
+
+[AppStore](../crates/app/src/app_state.rs)는 초기화할 때 `SettingsRepository::load_settings`로 본문 설정을 읽습니다. 조회에 실패하면 기본값을 유지하고 `StoreErrorKind::Settings` 오류를 기록합니다.
+
+[persistence.rs](../crates/app/src/app_state/persistence.rs)의 `set_body_font_family`와 `set_body_font_size`는 글꼴 이름을 정규화한 뒤 값이 바뀐 경우에만 `save_settings`를 호출합니다. 저장에 성공하면 공유 설정을 갱신하고 실패하면 직전 값을 유지하며 오류를 기록합니다. 두 메서드는 결과를 구독 중인 뷰에 `cx.notify()`로 알립니다.
 
 #### 편집과 창 수명 주기
 
@@ -108,7 +117,7 @@ sequenceDiagram
 
 ## 4. SQLite 스키마 설계 (WAL + FTS5 trigram)
 
-`crates/storage/src/lib.rs`는 모듈 선언과 재수출만 담당합니다. `repository.rs`는 `NoteRepository` 계약을 정의하고 `sqlite.rs`는 연결과 트랜잭션을 관리합니다. `sqlite/row.rs`는 SQLite 행을 메모로 복원하고 저장 시각을 RFC 3339 형식으로 변환합니다. `sqlite/search.rs`는 필터와 FTS5로 검색 후보를 좁힌 뒤 메모 원문과 대조합니다. `paths.rs`는 설치형·포터블 경로를 결정하고 `test_temp_dir.rs`는 `#[cfg(test)]`에서만 임시 디렉터리를 관리합니다.
+`crates/storage/src/lib.rs`는 모듈 선언과 재수출만 담당합니다. `repository.rs`는 `NoteRepository`와 `SettingsRepository` 계약을 정의하고 `sqlite.rs`는 연결과 트랜잭션을 관리합니다. `sqlite/row.rs`는 SQLite 행을 메모로 복원하고 저장 시각을 RFC 3339 형식으로 변환합니다. `sqlite/search.rs`는 필터와 FTS5로 검색 후보를 좁힌 뒤 메모 원문과 대조합니다. `paths.rs`는 설치형·포터블 경로를 결정하고 `test_temp_dir.rs`는 `#[cfg(test)]`에서만 임시 디렉터리를 관리합니다.
 
 `recovery.rs`의 복구 계약에 따라 `save_unsaved_recovery`는 메모 ID별로 변경 사항을 필드 단위로 병합합니다. 새 항목에 없는 필드는 기존 미복구 값을 유지합니다. 임시 파일을 동기화한 뒤 `unsaved-recovery.json`을 원자적으로 교체합니다.
 
@@ -125,7 +134,13 @@ PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;
 ```
 
-마이그레이션은 `PRAGMA user_version` 게이트로 실행합니다(`crates/storage/src/migrations.rs`). 현재 버전은 `CURRENT_SCHEMA_VERSION = 1`입니다. 버전 `0`이면 아래 V1 스키마를 한 트랜잭션으로 생성하고, 현재 버전이면 건너뛰며, 그 밖의 버전(미래 버전 포함)은 `StorageError::UnsupportedSchemaVersion`으로 거부해 기존 데이터를 보존합니다.
+[migrations.rs](../crates/storage/src/migrations.rs)는 하나의 `IMMEDIATE` 트랜잭션에서 `PRAGMA user_version`을 확인하고 필요한 스키마를 적용합니다. 현재 버전은 `CURRENT_SCHEMA_VERSION = 2`입니다.
+
+- 버전 `0`이면 V1과 V2를 순서대로 적용한 뒤 버전을 `2`로 기록합니다.
+- 버전 `1`이면 V2의 설정 테이블만 추가하고 버전을 `2`로 갱신합니다. 기존 메모와 FTS5 색인·트리거는 그대로 보존합니다.
+- 버전 `2`이면 변경을 건너뜁니다. 그 밖의 버전은 데이터를 변경하지 않고 `StorageError::UnsupportedSchemaVersion`을 반환합니다.
+
+#### V1 메모와 검색 색인
 
 ```sql
 CREATE TABLE notes (
@@ -151,8 +166,23 @@ CREATE TRIGGER notes_ai AFTER INSERT ON notes ...;  -- 새 본문 색인 추가
 CREATE TRIGGER notes_ad AFTER DELETE ON notes ...;  -- 기존 본문 색인 삭제
 CREATE TRIGGER notes_au AFTER UPDATE ON notes
 WHEN old.body IS NOT new.body OR old.rowid != new.rowid ...;  -- 본문 또는 rowid 변경 시 재색인
-PRAGMA user_version = 1;
 ```
+
+#### V2 앱 설정
+
+```sql
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+);
+```
+
+[SqliteNoteRepository](../crates/storage/src/sqlite.rs)는 [SettingsRepository](../crates/storage/src/repository.rs) 트레이트를 구현합니다. `load_settings`는 두 키를 한 번에 조회하고 누락되거나 유효하지 않은 값은 항목별 기본값으로 대체합니다. `save_settings`는 두 항목을 한 트랜잭션으로 저장합니다.
+
+| 키 | 저장 규칙 |
+| --- | --- |
+| `font.body_family` | 앞뒤 공백을 제거한 글꼴 이름을 저장합니다. 시스템 기본을 선택하거나 이름이 비어 있거나 제어 문자를 포함하거나 128자를 초과하면 해당 키를 삭제합니다. |
+| `font.body_size` | `BodyFontSize::as_str()`이 반환하는 크기 식별자를 문자열로 저장합니다. |
 
 ### 검색과 색인
 
