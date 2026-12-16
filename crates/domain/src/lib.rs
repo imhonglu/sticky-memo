@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod color;
+pub mod color_preset;
 mod error;
 mod markdown;
 mod note;
@@ -13,6 +14,9 @@ pub mod settings;
 mod window;
 
 pub use color::StickyColor;
+pub use color_preset::{
+    ColorPresetError, ColorPresetId, CustomColorPreset, MAX_COLOR_PRESET_NAME_CHARS, NoteColor,
+};
 pub use error::DomainError;
 pub use markdown::{
     ChecklistStats, apply_task_toggle, checklist_stats, derive_preview, derive_title,

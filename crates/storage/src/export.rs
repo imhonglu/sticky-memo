@@ -35,7 +35,7 @@ pub fn export_note_markdown(note: &Note) -> String {
     format!(
         "---\nid: {}\ncolor: {}\nalways_on_top: {}\ncreated_at: {}\nupdated_at: {}\n---\n\n{}",
         note.id,
-        note.color.as_str(),
+        note.color,
         note.always_on_top,
         timestamp(note.created_at),
         timestamp(note.updated_at),
