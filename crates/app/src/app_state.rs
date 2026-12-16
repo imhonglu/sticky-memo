@@ -38,6 +38,7 @@ pub(crate) struct AppStore {
     db_path: PathBuf,
     bridge: DesktopBridge,
     errors: Vec<StoreError>,
+    last_deleted: Option<NoteId>,
     local_offset: UtcOffset,
 }
 
@@ -72,6 +73,7 @@ impl AppStore {
             db_path,
             bridge,
             errors: Vec::new(),
+            last_deleted: None,
             local_offset,
         };
         match enabled {
@@ -80,7 +82,7 @@ impl AppStore {
                 store.set_error(
                     StoreErrorKind::AutoStart,
                     error,
-                    "자동 실행 설정을 확인하지 못했습니다.",
+                    "시작 시 자동 실행을 확인하지 못했습니다.",
                 );
             }
         }
@@ -110,14 +112,21 @@ impl AppStore {
         self.catalog.note(id)
     }
 
+    /// 삭제를 실행 취소할 수 있는 마지막 메모의 식별자를 반환합니다.
+    pub(crate) fn last_deleted(&self) -> Option<NoteId> {
+        self.last_deleted
+    }
+
+    /// 삭제 안내를 닫고 실행 취소 대상을 해제합니다.
+    pub(crate) fn dismiss_deleted(&mut self, cx: &mut Context<'_, Self>) {
+        if self.last_deleted.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// 허브에 적용한 검색어와 색상 조건을 반환합니다.
     pub(crate) fn filter(&self) -> &NoteFilter {
         self.catalog.filter()
-    }
-
-    /// 현재 저장 모드를 반환합니다.
-    pub(crate) fn storage_mode(&self) -> StorageMode {
-        self.storage_mode
     }
 
     /// DB와 같은 디렉터리에 복구 파일을 저장하도록 빈 경로를 제외합니다.
@@ -127,7 +136,7 @@ impl AppStore {
             .filter(|path| !path.as_os_str().is_empty())
     }
 
-    /// 로그인 시 자동 실행 여부를 반환합니다.
+    /// 시작 시 자동 실행 여부를 반환합니다.
     pub(crate) fn auto_start_enabled(&self) -> bool {
         self.auto_start_enabled
     }

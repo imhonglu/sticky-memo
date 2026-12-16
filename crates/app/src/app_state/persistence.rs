@@ -62,6 +62,7 @@ impl AppStore {
                     NoteErrorAction::Save => SAVE_ERROR,
                     NoteErrorAction::Color => COLOR_SAVE_ERROR,
                     NoteErrorAction::Delete => "메모를 삭제하지 못했습니다.",
+                    NoteErrorAction::Restore => "메모를 복원하지 못했습니다.",
                 };
                 self.set_error(kind, error, message);
                 false
@@ -259,7 +260,7 @@ impl AppStore {
     ) -> Result<bool, &'static str> {
         let kind = StoreErrorKind::Pin(id);
         let Some(current) = self.windows.effective_pin_state(id) else {
-            return Err(self.set_error(kind, id, "고정할 메모 창을 찾지 못했습니다."));
+            return Err(self.set_error(kind, id, "상단 고정할 메모 창을 찾지 못했습니다."));
         };
         let Some(note) = self.note(id) else {
             return Err(self.set_error(
@@ -304,7 +305,7 @@ impl AppStore {
                 self.set_error(
                     StoreErrorKind::AutoStart,
                     error,
-                    "자동 실행 설정을 변경하지 못했습니다.",
+                    "시작 시 자동 실행을 변경하지 못했습니다.",
                 );
                 cx.notify();
             }

@@ -179,13 +179,22 @@ impl<R: NoteRepository> NoteCatalog<R> {
         self.notes.retain(|note| note.id != id);
         Ok(())
     }
+
+    /// 휴지통에서 복원한 메모를 전체 목록에 수정 시각순으로 다시 삽입합니다.
+    pub(super) fn restore(&mut self, id: NoteId) -> Result<Note, StorageError> {
+        let restored = self.repo.restore(id, OffsetDateTime::now_utc())?;
+        self.notes.retain(|note| note.id != id);
+        self.insert_sorted(restored.clone());
+        Ok(restored)
+    }
 }
 
 fn welcome_markdown() -> String {
     format!(
-        "# Sticky Memo\n\n- [ ] 새 메모 ({})\n- [ ] 미리보기 ({})에서 체크박스 클릭\n- [x] 자동 저장 켜짐",
+        "# Sticky Memo\n\n- [ ] 새 메모 ({})\n- [ ] 미리보기 ({})에서 체크박스 클릭\n- [ ] 상단 고정 ({})으로 화면 위에 유지\n- [x] 자동 저장 켜짐",
         LocalShortcut::NewNote.label(),
-        LocalShortcut::TogglePreview.label()
+        LocalShortcut::TogglePreview.label(),
+        LocalShortcut::ToggleAlwaysOnTop.label(),
     )
 }
 
@@ -261,7 +270,7 @@ mod tests {
         }
 
         fn restore(&self, id: NoteId, now: OffsetDateTime) -> Result<Note, StorageError> {
-            self.inner.restore(id, now)
+            self.inner.restore(id, self.update_time.unwrap_or(now))
         }
 
         fn purge(&self, id: NoteId) -> Result<(), StorageError> {
@@ -477,8 +486,48 @@ mod tests {
         assert_eq!(saved.body, "마지막 편집");
         assert_eq!(saved.bounds, bounds);
         catalog.soft_delete(note.id)?;
-        let restored = catalog.repo.restore(note.id, OffsetDateTime::now_utc())?;
+        let restored = catalog.restore(note.id)?;
         assert_eq!(restored.body, saved.body);
+        Ok(())
+    }
+
+    #[test]
+    fn restored_note_is_ordered_open_and_searchable_after_refresh() -> anyhow::Result<()> {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let mut repo = FaultyRepository::new()?;
+        repo.update_time = Some(now);
+        let mut catalog = NoteCatalog::new(repo);
+        let older = Note::new("이전", StickyColor::Mint, now - time::Duration::SECOND);
+        let newer = Note::new("최근", StickyColor::Mint, now + time::Duration::SECOND);
+        catalog.create(&older)?;
+        catalog.create(&newer)?;
+        let note = Note::new("주간 회의록", StickyColor::Sky, now);
+        let id = catalog.create(&note)?;
+        catalog.soft_delete(id)?;
+        catalog.set_filter(|filter| filter.search = "회의록".into())?;
+        assert!(catalog.note(id).is_none());
+        assert_eq!(catalog.notes(), []);
+
+        let restored = catalog.restore(id)?;
+        assert_eq!(restored.body, note.body);
+        assert!(restored.is_open);
+        assert_eq!(catalog.all(), &[newer, restored.clone(), older]);
+        catalog.refresh()?;
+        assert_eq!(catalog.notes(), std::slice::from_ref(&restored));
+        catalog.reload()?;
+        assert_eq!(catalog.note(id), Some(&restored));
+        assert_eq!(catalog.notes(), &[restored]);
+        Ok(())
+    }
+
+    #[test]
+    fn restore_replaces_a_stale_catalog_entry_after_external_deletion() -> anyhow::Result<()> {
+        let mut catalog = NoteCatalog::new(SqliteNoteRepository::open_in_memory()?);
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let id = catalog.create(&Note::new("회의록", StickyColor::Mint, now))?;
+        catalog.repo.soft_delete(id, now)?;
+        let restored = catalog.restore(id)?;
+        assert_eq!(catalog.all(), &[restored]);
         Ok(())
     }
 
@@ -510,6 +559,10 @@ mod tests {
         assert!(note.is_open);
         assert!(note.body.contains(&LocalShortcut::NewNote.label()));
         assert!(note.body.contains(&LocalShortcut::TogglePreview.label()));
+        assert!(note.body.contains(&format!(
+            "상단 고정 ({})으로 화면 위에 유지",
+            LocalShortcut::ToggleAlwaysOnTop.label()
+        )));
         assert!(note.body.contains("자동 저장 켜짐"));
         assert_eq!(note.checklist_stats().completed, 1);
         assert!(!catalog.seed_welcome()?);

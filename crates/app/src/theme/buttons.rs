@@ -22,7 +22,7 @@ pub(crate) fn sticky_icon_button(
         })
 }
 
-/// 메모의 삭제 및 닫기 버튼에 위험 색상을 적용합니다.
+/// 메모의 삭제 버튼에 위험 색상을 적용합니다.
 pub(crate) fn sticky_danger_button(theme: &StickyThemeColors, cx: &App) -> ButtonCustomVariant {
     danger_button(theme.muted_text, theme.danger, theme.danger_bg, cx)
 }

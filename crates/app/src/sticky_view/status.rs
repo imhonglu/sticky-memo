@@ -70,7 +70,7 @@ impl StickyNoteView {
     ) -> Div {
         let message = match action {
             Some(error) => error.message(),
-            None if self.save_state.close_failed() => "메모를 닫지 못했습니다.",
+            None if self.save_state.close_failed() => "창을 닫지 못했습니다.",
             None => SAVE_ERROR,
         };
         let retry = |id| {
@@ -103,7 +103,7 @@ impl StickyNoteView {
                 .rounded(px(radius::CONTROL))
                 .custom(sticky_icon_button(theme, false, cx))
                 .icon(IconName::WindowClose)
-                .tooltip("오류 닫기")
+                .tooltip("알림 닫기")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.action_error = None;
                     cx.notify();

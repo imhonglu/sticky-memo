@@ -12,7 +12,7 @@ use super::AppStore;
 /// 전체 메모 목록 조회 실패를 안내합니다.
 pub(crate) const CATALOG_LOAD_ERROR: &str = "메모 목록을 불러오지 못했습니다.";
 /// 메모 저장 실패를 안내합니다.
-pub(crate) const SAVE_ERROR: &str = "저장하지 못했습니다.";
+pub(crate) const SAVE_ERROR: &str = "메모를 저장하지 못했습니다.";
 /// 메모 색상 저장 실패를 안내합니다.
 pub(crate) const COLOR_SAVE_ERROR: &str = "메모 색상을 저장하지 못했습니다.";
 
@@ -25,6 +25,8 @@ pub(super) enum NoteErrorAction {
     Color,
     /// 메모를 휴지통으로 이동합니다.
     Delete,
+    /// 휴지통에서 메모를 복원합니다.
+    Restore,
 }
 
 /// 같은 작업의 재시도에서 갱신하거나 해제할 오류를 식별합니다.
@@ -196,16 +198,18 @@ mod tests {
 
     #[test]
     fn retry_resolves_only_the_matching_action_on_the_same_note() -> anyhow::Result<()> {
-        use NoteErrorAction::{Color, Delete, Save};
+        use NoteErrorAction::{Color, Delete, Restore, Save};
 
         let mut store = test_store(SqliteNoteRepository::open_in_memory()?);
         let id = NoteId::new();
         let previous = store.last_error();
-        for action in [Color, Delete, Save] {
+        for action in [Color, Delete, Restore, Save] {
             assert!(!store.finish_note_action(id, action, Err(StorageError::NoteNotFound(id))));
         }
         assert_eq!(store.last_error(), Some(SAVE_ERROR));
         assert!(store.finish_note_action(id, Save, Ok(())));
+        assert_eq!(store.last_error(), Some("메모를 복원하지 못했습니다."));
+        assert!(store.finish_note_action(id, Restore, Ok(())));
         assert_eq!(
             store.errors.last().map(|error| error.kind),
             Some(StoreErrorKind::NoteAction(id, Delete))
