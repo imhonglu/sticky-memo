@@ -6,6 +6,8 @@ mod notes;
 mod persistence;
 mod pin;
 mod placement;
+#[cfg(test)]
+pub(crate) mod test_support;
 mod windows;
 
 use std::{
@@ -17,7 +19,7 @@ use gpui_kit::Context;
 use time::{OffsetDateTime, UtcOffset};
 
 use sticky_memo_domain::{AppSettings, CustomColorPreset, Note, NoteColor, NoteFilter, NoteId};
-use sticky_memo_platform::{AutoStart, DesktopBridge, OsAutoStart};
+use sticky_memo_platform::{AutoStart, DesktopBridge};
 use sticky_memo_storage::{
     ColorPresetRepository, SettingsRepository, SqliteNoteRepository, StorageMode,
 };
@@ -36,7 +38,7 @@ pub(crate) struct AppStore {
     color_presets: Vec<CustomColorPreset>,
     settings: AppSettings,
     windows: WindowRegistry,
-    auto_start: OsAutoStart,
+    auto_start: Box<dyn AutoStart>,
     auto_start_enabled: bool,
     storage_mode: StorageMode,
     db_path: PathBuf,
@@ -62,7 +64,7 @@ impl AppStore {
         repo: SqliteNoteRepository,
         storage_mode: StorageMode,
         db_path: PathBuf,
-        auto_start: OsAutoStart,
+        auto_start: impl AutoStart + 'static,
         bridge: DesktopBridge,
         local_offset: UtcOffset,
     ) -> Self {
@@ -73,7 +75,7 @@ impl AppStore {
             color_presets: Vec::new(),
             settings: AppSettings::default(),
             windows: WindowRegistry::default(),
-            auto_start,
+            auto_start: Box::new(auto_start),
             auto_start_enabled: false,
             storage_mode,
             db_path,
