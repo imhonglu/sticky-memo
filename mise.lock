@@ -75,7 +75,8 @@ backend = "core:rust"
 specifiers = ["1.100.1"]
 
 [tools.rust.options]
-profile = "default"
+components = "clippy,rustfmt"
+profile = "minimal"
 
 [[tools.taplo]]
 version = "0.10.0"
