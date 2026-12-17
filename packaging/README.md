@@ -16,6 +16,8 @@
    - Windows: `%LOCALAPPDATA%\sticky-memo\sticky-memo\data\sticky-memo.sqlite`
    - macOS(개발 환경): `~/Library/Application Support/com.sticky-memo.sticky-memo/sticky-memo.sqlite`
 
+이미지를 첨부하면 위 규칙으로 결정한 데이터 디렉터리 아래에 `attachments/<메모 ID>/` 폴더를 만들고 이미지 파일을 저장합니다. 포터블 모드에서는 실행 파일 옆의 `data/attachments/<메모 ID>/`에 저장합니다.
+
 ## 2. 포터블 `.zip` 배포 및 GitHub Release
 
 공개 저장소의 [릴리스 워크플로](../.github/workflows/release.yml)는 `v*` 태그를 푸시하면 다음 두 작업을 거쳐 GitHub Release에 게시합니다. [워크플로 쓰기 권한](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)은 게시 작업에만 부여합니다.

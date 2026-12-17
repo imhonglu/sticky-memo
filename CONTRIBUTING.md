@@ -14,6 +14,7 @@ mise trust && mise install && lefthook install
 [작업 지침](AGENTS.md), [코딩 컨벤션](docs/conventions.md), [디자인 시스템](docs/design.md), [아키텍처](docs/architecture.md)를 확인합니다.
 
 저장소 루트에서 자동 수정을 실행하고 변경 내역을 검토한 뒤 전체 검사를 실행합니다.
+`mise run fix`는 `--allow-dirty --allow-staged` 옵션으로 워크스페이스 전체를 자동 수정하므로 관련 없는 사용자 변경이 섞여 있으면 실행하지 않고 이번 작업 파일만 정리합니다.
 
 ```sh
 mise run fix

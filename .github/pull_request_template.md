@@ -29,10 +29,13 @@
 - [ ] 로컬 `mise run check` 통과
 - [ ] Windows CI (`windows-latest`) 통과
 - [ ] macOS CI (`macos-latest`) 통과
+- [ ] `Windows App Smoke` 실행 시 결과와 진단 아티팩트(`windows-smoke-artifacts`) 확인(비차단)
+- [ ] 이미지 붙여넣기 검증 결과 또는 생략 사유 기록(`smoke-summary.json`의 `clipboardPaste.status`)
 
 ### Windows 실기 확인
 
 - [ ] 트레이 메뉴 및 전역 단축키 동작
-- [ ] 항상 위에 표시 전환 및 타이틀바 버튼 클릭(닫기 포함)
-- [ ] 한글 입력기(IME) 조합 및 본문 행간(22px)
+- [ ] 상단 고정 전환 및 타이틀바 버튼 클릭(닫기 포함)
+- [ ] 한글 IME 조합·확정·취소 및 글자 크기별 본문 행간·커서 정렬
+- [ ] 자동 검증에서 이미지 붙여넣기를 생략한 경우 스티키 창에서 위지윅 모드의 인라인 카드와 원문 모드의 마크다운 이미지 구문 삽입 확인
 - [ ] Windows Light/Dark 전환 및 DPI 배율별(100%·125%·150%) UI 정렬
