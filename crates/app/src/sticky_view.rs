@@ -137,6 +137,21 @@ impl StickyNoteView {
     }
 }
 
+#[cfg(test)]
+impl StickyNoteView {
+    pub(crate) fn blocks(&self) -> Option<&[sticky_memo_domain::MarkdownBlock]> {
+        (!self.raw_mode).then_some(&self.wysiwyg.blocks)
+    }
+
+    pub(crate) fn input(&self) -> &Entity<TextareaState> {
+        if self.raw_mode {
+            &self.editor
+        } else {
+            &self.wysiwyg.block_input
+        }
+    }
+}
+
 impl Render for StickyNoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let store = self.store.read(cx);

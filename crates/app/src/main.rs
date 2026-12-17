@@ -10,6 +10,8 @@ mod relative_time;
 mod shortcuts;
 mod sticky_view;
 mod theme;
+#[cfg(test)]
+mod ui_tests;
 
 use std::{env, time::Duration};
 
