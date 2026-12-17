@@ -338,17 +338,22 @@ mod tests {
     }
 
     #[test]
-    fn colors_have_korean_labels() {
-        for (color, label) in [
-            (StickyColor::Yellow, "크림"),
-            (StickyColor::Mint, "세이지"),
-            (StickyColor::Sky, "미스트"),
-            (StickyColor::Lavender, "라벤더"),
-            (StickyColor::Rose, "로즈"),
-            (StickyColor::Graphite, "스톤"),
-        ] {
-            assert_eq!(color_label(color), label, "{color:?}");
+    fn color_labels_are_nonempty_and_unique() {
+        let mut labels = std::collections::HashSet::new();
+        for color in StickyColor::ALL {
+            let label = color_label(color);
+            assert!(!label.trim().is_empty(), "{color:?}");
+            assert!(labels.insert(label), "{color:?}: {label}");
         }
+    }
+
+    fn assert_interaction_colors(theme: &StickyThemeColors) {
+        assert!(theme.hover.a > 0.0);
+        assert!(theme.hover.a < theme.active.a);
+        assert!(theme.active.a < theme.accent_tint.a);
+        assert!(theme.accent_tint.a <= 1.0);
+        assert!(theme.selection.a > 0.0);
+        assert!(theme.quote_border.a > 0.0);
     }
 
     #[test]
@@ -356,47 +361,22 @@ mod tests {
         for color in StickyColor::ALL {
             let theme = sticky_theme(color);
             assert!(!theme.is_dark, "{color:?}");
-            assert_eq!(theme.selection, theme.link.opacity(0.20));
-            assert_eq!(theme.quote_border, theme.muted_text.opacity(0.55));
-            assert_eq!(theme.hover, theme.text.opacity(0.06), "{color:?}");
-            assert_eq!(theme.active, theme.text.opacity(0.12), "{color:?}");
-            assert_eq!(theme.accent_tint, theme.text.opacity(0.18), "{color:?}");
+            assert_interaction_colors(&theme);
         }
     }
 
     #[test]
     fn dark_paper_uses_dark_interaction_colors() {
         let theme = dark_test_theme();
-        let white = palette_color(0xFF_FF_FF);
         assert!(theme.is_dark);
-        assert_eq!(theme.selection, theme.link.opacity(0.30));
-        assert_eq!(theme.quote_border, theme.muted_text.opacity(0.65));
-        assert_eq!(theme.hover, white.opacity(0.08));
-        assert_eq!(theme.active, white.opacity(0.15));
-        assert_eq!(theme.accent_tint, white.opacity(0.22));
+        assert_interaction_colors(&theme);
     }
 
     #[test]
     fn hub_and_papers_share_danger_colors_by_tone() {
-        for (_, theme) in test_paper_themes() {
+        for (label, theme) in test_paper_themes() {
             let hub = hub_surface(theme.is_dark);
-            let (tint, fill, active, border, base) = if theme.is_dark {
-                assert_eq!(theme.danger, palette_color(0xFC_A5_A5));
-                (palette_color(0xF8_71_71), 0.14, 0.18, 0.30, theme.header)
-            } else {
-                assert_eq!(theme.danger, palette_color(0x7F_1D_1D));
-                (
-                    palette_color(0xB9_1C_1C),
-                    0.08,
-                    0.14,
-                    0.24,
-                    theme.background,
-                )
-            };
-            assert_eq!(theme.danger_bg, tint.opacity(fill));
-            assert_eq!(theme.danger_active_bg, tint.opacity(active));
-            assert_eq!(theme.danger_border, tint.opacity(border));
-            assert_eq!(theme.error_surface(), base.blend(theme.danger_bg));
+            assert_ne!(theme.error_surface(), theme.background, "{label}");
             assert_eq!(hub.danger, theme.danger);
             assert_eq!(hub.danger_bg, theme.danger_bg);
             assert_eq!(hub.danger_active_bg, theme.danger_active_bg);

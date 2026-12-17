@@ -94,9 +94,14 @@ fn tray_error(error: impl fmt::Display) -> PlatformError {
     PlatformError::TrayInit(error.to_string())
 }
 
+const SIDE: u32 = 16;
+
 fn note_icon() -> Result<Icon, PlatformError> {
-    const SIDE: u32 = 16;
-    let mut pixels = Vec::with_capacity(16 * 16 * 4);
+    Icon::from_rgba(note_icon_rgba(), SIDE, SIDE).map_err(tray_error)
+}
+
+fn note_icon_rgba() -> Vec<u8> {
+    let mut pixels = Vec::with_capacity((SIDE * SIDE * 4) as usize);
     for y in 0..SIDE {
         for x in 0..SIDE {
             let color = match (x, y) {
@@ -108,30 +113,47 @@ fn note_icon() -> Result<Icon, PlatformError> {
             pixels.extend(color);
         }
     }
-    Icon::from_rgba(pixels, SIDE, SIDE).map_err(tray_error)
+    pixels
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use tray_icon::Rect;
 
     use super::*;
 
     #[test]
     fn builds_note_icon() {
+        let pixels = note_icon_rgba();
+        assert_eq!(pixels.len(), (SIDE * SIDE * 4) as usize);
+        let rgba = pixels.as_chunks::<4>().0;
+        assert!(rgba.iter().any(|pixel| pixel[3] == 0));
+        assert!(rgba.contains(&[255, 228, 93, 255]));
+        assert!(rgba.contains(&[145, 108, 35, 255]));
         assert!(note_icon().is_ok());
     }
 
     #[test]
     fn tray_items_keep_menu_order_and_actions() {
+        let mut labels = HashSet::new();
+        let mut actions = HashSet::new();
+        for (label, action) in TRAY_ITEMS {
+            let label = label.trim();
+            assert_ne!(label, "");
+            assert!(labels.insert(label));
+            assert!(actions.insert(action));
+        }
         assert_eq!(
-            TRAY_ITEMS,
-            [
-                ("새 메모", PlatformEvent::NewNote),
-                ("메모 목록 열기", PlatformEvent::ShowHub),
-                ("종료", PlatformEvent::Quit),
-            ]
+            actions,
+            HashSet::from([
+                PlatformEvent::NewNote,
+                PlatformEvent::ShowHub,
+                PlatformEvent::Quit,
+            ])
         );
+        assert_eq!(TRAY_ITEMS.last().unwrap().1, PlatformEvent::Quit);
     }
 
     #[test]

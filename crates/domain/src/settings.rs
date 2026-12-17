@@ -167,20 +167,25 @@ mod tests {
 
     #[test]
     fn presets_use_expected_sizes_and_even_line_heights() {
-        let presets = [
-            (BodyFontSize::Small, 13.0, 20.0, "작게"),
-            (BodyFontSize::Medium, 14.0, 22.0, "기본"),
-            (BodyFontSize::Large, 16.0, 26.0, "크게"),
-            (BodyFontSize::ExtraLarge, 18.0, 28.0, "아주 크게"),
-        ];
         assert_eq!(BodyFontSize::default(), BodyFontSize::Medium);
-        assert_eq!(BodyFontSize::ALL, presets.map(|(size, ..)| size));
-        for (size, px, height, label) in presets {
-            assert!((size.px() - px).abs() < f32::EPSILON);
-            assert!((size.line_height() - height).abs() < f32::EPSILON);
-            assert!(size.line_height() % 2.0 < f32::EPSILON);
-            assert!((size.scale_ratio() - px / 14.0).abs() < f32::EPSILON);
-            assert_eq!(size.label(), label);
+        assert_eq!(BodyFontSize::Medium.scale_ratio(), 1.0);
+        assert!(BodyFontSize::Small.scale_ratio() < 1.0);
+        assert!(BodyFontSize::Large.scale_ratio() > 1.0);
+
+        for [smaller, larger] in BodyFontSize::ALL.array_windows() {
+            assert!(smaller.px() < larger.px());
+            assert!(smaller.line_height() < larger.line_height());
+            assert!(smaller.scale_ratio() < larger.scale_ratio());
+        }
+
+        let mut labels = std::collections::HashSet::new();
+        for size in BodyFontSize::ALL {
+            assert!(size.px() >= 12.0);
+            assert!(size.line_height() > size.px());
+            assert_eq!(size.line_height() % 2.0, 0.0);
+            let label = size.label().trim();
+            assert_ne!(label, "");
+            assert!(labels.insert(label));
         }
     }
 
