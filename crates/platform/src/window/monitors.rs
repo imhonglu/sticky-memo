@@ -101,6 +101,17 @@ fn work_areas() -> Vec<MonitorRect> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn win32_work_areas_returns_real_non_empty_monitors() {
+        let areas = work_areas();
+        assert_ne!(areas, []);
+        for area in areas {
+            assert!(area.x.is_finite() && area.y.is_finite(), "{area:?}");
+            assert!(area.width > 0.0 && area.height > 0.0, "{area:?}");
+        }
+    }
+
     #[test]
     fn work_areas_are_usable() {
         let areas = active_monitors();

@@ -214,4 +214,105 @@ mod tests {
             TopmostApplyOutcome::Unverified { reason } if reason.contains("1400")
         ));
     }
+
+    #[cfg(target_os = "windows")]
+    mod win32 {
+        use std::num::NonZeroIsize;
+
+        use raw_window_handle::{HandleError, RawWindowHandle, Win32WindowHandle, WindowHandle};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+        };
+        use windows::core::w;
+
+        use super::*;
+
+        struct TestWin32Window(HWND);
+
+        impl TestWin32Window {
+            fn new() -> Self {
+                #[expect(unsafe_code, reason = "Win32 FFI: 숨김 테스트 창 생성")]
+                // SAFETY: 내장 클래스와 제목은 널 종료된 정적 문자열이며 외부 데이터를 전달하지 않습니다.
+                let hwnd = unsafe {
+                    CreateWindowExW(
+                        WINDOW_EX_STYLE::default(),
+                        w!("STATIC"),
+                        w!(""),
+                        WS_OVERLAPPEDWINDOW,
+                        0,
+                        0,
+                        120,
+                        120,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                };
+                Self(hwnd.expect("테스트 창 생성 실패"))
+            }
+
+            fn hwnd(&self) -> HWND {
+                self.0
+            }
+
+            fn raw_hwnd(&self) -> NonZeroIsize {
+                NonZeroIsize::new(self.hwnd().0 as isize).expect("테스트 창 핸들이 null입니다")
+            }
+        }
+
+        impl Drop for TestWin32Window {
+            fn drop(&mut self) {
+                #[expect(unsafe_code, reason = "Win32 FFI: 테스트 창 파괴")]
+                // SAFETY: HWND를 소유한 래퍼가 생성 스레드에서 한 번만 창을 파괴합니다.
+                let _ = unsafe { DestroyWindow(self.0) };
+            }
+        }
+
+        impl HasWindowHandle for TestWin32Window {
+            fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+                let raw = RawWindowHandle::Win32(Win32WindowHandle::new(self.raw_hwnd()));
+                #[expect(unsafe_code, reason = "Win32 테스트 창 핸들 대여")]
+                // SAFETY: 대여가 끝날 때까지 self가 창을 소유합니다.
+                Ok(unsafe { WindowHandle::borrow_raw(raw) })
+            }
+        }
+
+        #[test]
+        fn win32_always_on_top_toggles_ws_ex_topmost() {
+            let window = TestWin32Window::new();
+            assert_eq!(query_window_always_on_top(window.hwnd()), Ok(false));
+
+            for requested in [true, false] {
+                assert_eq!(
+                    set_window_always_on_top(&window, requested).unwrap(),
+                    TopmostApplyOutcome::Applied(requested)
+                );
+                assert_eq!(query_window_always_on_top(window.hwnd()), Ok(requested));
+            }
+        }
+
+        #[test]
+        fn win32_destroyed_hwnd_returns_window_control_error() {
+            struct StaleWindow(NonZeroIsize);
+
+            impl HasWindowHandle for StaleWindow {
+                fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+                    let raw = RawWindowHandle::Win32(Win32WindowHandle::new(self.0));
+                    #[expect(unsafe_code, reason = "Win32 파괴된 창 ID의 오류 경로 검증")]
+                    // SAFETY: HWND는 역참조할 포인터가 아닌 정수 ID로, 이 테스트에서만 Win32에 전달합니다.
+                    Ok(unsafe { WindowHandle::borrow_raw(raw) })
+                }
+            }
+
+            let window = TestWin32Window::new();
+            let hwnd = window.raw_hwnd();
+            drop(window);
+            let stale = StaleWindow(hwnd);
+            assert!(matches!(
+                set_window_always_on_top(&stale, true),
+                Err(PlatformError::WindowControl(_))
+            ));
+        }
+    }
 }
