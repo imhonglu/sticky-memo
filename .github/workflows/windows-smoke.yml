@@ -8,6 +8,8 @@ on:
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "mise.toml"
+      - "mise.lock"
       - ".github/workflows/windows-smoke.yml"
       - "scripts/windows-smoke.ps1"
   workflow_dispatch:
@@ -41,11 +43,18 @@ jobs:
       # https://mise.jdx.dev/dev-tools/mise-lock.html
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          install_args: --locked
+          # 스모크 빌드에는 Rust만 필요하므로 캐시가 없어도 품질 도구 6종을 설치하지 않습니다.
+          # https://github.com/jdx/mise-action#usage
+          install_args: --locked rust
         env:
           MISE_LOCKED: "1"
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # main의 CI 캐시를 읽기 전용으로 재사용해 PR별 중복 업로드를 방지합니다.
+        # https://github.com/Swatinem/rust-cache#example-usage
+        with:
+          shared-key: "workspace-dev"
+          save-if: "false"
 
       - name: Build debug binary
         # Cargo.lock을 유지하고 빌드 시간을 줄이면서 콘솔에 tracing 로그를 남깁니다.

@@ -7,9 +7,9 @@
 [tools]
 # 로컬과 CI에서 같은 검증 결과를 재현하도록 도구 버전을 고정하고 mise.lock으로 관리합니다.
 # https://mise.jdx.dev/dev-tools/mise-lock.html
-# default 프로파일은 rustc·cargo·rustfmt·clippy를 함께 설치합니다.
+# minimal 프로파일과 필수 컴포넌트(rustfmt·clippy)만 지정해 미사용 rust-docs 다운로드·압축 해제 비용을 줄입니다.
 # 참고: https://mise.jdx.dev/lang/rust.html
-rust = { version = "1.100.1", profile = "default" }
+rust = { version = "1.100.1", profile = "minimal", components = "rustfmt,clippy" }
 cargo-nextest = "0.9.152"
 cargo-deny = "0.22.3"
 typos = "1.53.0"
