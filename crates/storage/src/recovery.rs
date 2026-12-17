@@ -1,19 +1,13 @@
 //! 저장하지 못한 메모 변경을 데이터 디렉터리에 기록하고 다음 실행 시 복구합니다.
 
-use std::{
-    collections::HashMap,
-    fs::{self, OpenOptions},
-    io::{self, Write},
-    path::Path,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{collections::HashMap, fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use sticky_memo_domain::{Note, NoteColor, NoteId, NotePatch, WindowBounds};
 
-use crate::{NoteRepository, StorageError};
+use crate::{NoteRepository, StorageError, atomic_write};
 
 const FILE_NAME: &str = "unsaved-recovery.json";
 const VERSION: u32 = 1;
@@ -335,26 +329,10 @@ fn read_recovery(data_dir: &Path) -> io::Result<RecoveryState> {
 }
 
 fn write_recovery(data_dir: &Path, recovery: &RecoveryFile) -> io::Result<()> {
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     fs::create_dir_all(data_dir)?;
     let bytes = serde_json::to_vec(recovery)?;
-    let pid = std::process::id();
-    loop {
-        let counter = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let tmp = data_dir.join(format!("unsaved-recovery.{pid}.{counter}.tmp"));
-        let mut file = match OpenOptions::new().write(true).create_new(true).open(&tmp) {
-            Ok(file) => file,
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(err),
-        };
-        let result = file.write_all(&bytes).and_then(|()| file.sync_all());
-        drop(file);
-        let result = result.and_then(|()| fs::rename(&tmp, data_dir.join(FILE_NAME)));
-        if result.is_err() {
-            let _ = fs::remove_file(tmp);
-        }
-        return result;
-    }
+    atomic_write::write_temp_file(data_dir, "unsaved-recovery", &bytes)?
+        .persist_replace(&data_dir.join(FILE_NAME))
 }
 
 #[cfg(test)]

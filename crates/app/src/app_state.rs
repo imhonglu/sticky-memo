@@ -1,11 +1,13 @@
 //! 메모 목록과 창의 공유 상태를 소유하고 허브 필터와 플랫폼 폴링을 조율합니다.
 
+mod colors;
 mod errors;
 mod lifecycle;
 mod notes;
 mod persistence;
 mod pin;
 mod placement;
+mod settings;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod windows;

@@ -1,17 +1,15 @@
 //! 메모를 마크다운 문자열로 변환하거나 디렉터리에 `.md` 파일로 저장합니다.
 
 use std::{
-    fs::{self, File},
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use sticky_memo_domain::Note;
 
-use crate::StorageError;
+use crate::{StorageError, atomic_write};
 
 /// [`Note`]의 본문 앞에 메타데이터를 붙여 마크다운 문자열을 반환합니다.
 ///
@@ -74,12 +72,12 @@ pub fn export_notes_to_dir(notes: &[Note], dir: &Path) -> Result<Vec<PathBuf>, S
     let mut paths = Vec::new();
     for note in notes.iter().filter(|note| !note.is_deleted()) {
         let markdown = export_note_markdown(note);
-        let temp = write_temp(dir, markdown.as_bytes())?;
+        let temp = atomic_write::write_temp_file(dir, ".sticky-memo-export", markdown.as_bytes())?;
         for suffix in 1..=u32::MAX {
             let candidate = dir.join(build_export_filename(note, suffix));
-            let result = match fs::hard_link(&temp.0, &candidate) {
+            let result = match fs::hard_link(temp.path(), &candidate) {
                 Err(err) if err.kind() == io::ErrorKind::Unsupported => {
-                    write_fallback(&candidate, |file| file.write_all(markdown.as_bytes()))
+                    atomic_write::write_new_file(&candidate, markdown.as_bytes())
                 }
                 result => result,
             };
@@ -109,49 +107,6 @@ fn build_export_filename(note: &Note, suffix: u32) -> String {
     } else {
         format!("{id}-{title}.md")
     }
-}
-
-struct TempFile(PathBuf);
-
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
-fn write_temp(dir: &Path, bytes: &[u8]) -> io::Result<TempFile> {
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let pid = std::process::id();
-    loop {
-        let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!(".sticky-memo-export-{pid}-{seq}.tmp"));
-        match File::create_new(&path) {
-            Ok(file) => {
-                let temp = TempFile(path);
-                write_and_sync(file, |file| file.write_all(bytes))?;
-                return Ok(temp);
-            }
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(err),
-        }
-    }
-}
-
-fn write_and_sync(
-    mut file: File,
-    write: impl FnOnce(&mut File) -> io::Result<()>,
-) -> io::Result<()> {
-    write(&mut file)?;
-    file.sync_all()
-}
-
-fn write_fallback(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    let file = File::create_new(path)?;
-    if let Err(err) = write_and_sync(file, write) {
-        fs::remove_file(path)?;
-        return Err(err);
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -194,22 +149,6 @@ mod tests {
                 format!("01234567-{}.md", ch.repeat(48))
             );
         }
-    }
-
-    #[test]
-    fn failed_fallback_removes_only_its_own_partial_file() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("note.md");
-        let result = write_fallback(&path, |file| {
-            file.write_all(b"partial")?;
-            Err(io::Error::other("write failed"))
-        });
-        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Other);
-        assert!(!path.try_exists().unwrap());
-        fs::write(&path, "original").unwrap();
-        let err = write_fallback(&path, |_| Ok(())).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read_to_string(path).unwrap(), "original");
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //! [`save_unsaved_recovery`]로 저장에 실패한 변경을 기록하고 [`apply_unsaved_recovery`]로 복구합니다.
 //! [`save_note_attachment`]로 이미지 첨부 파일을 저장하고 [`resolve_local_note_attachment_path`]로 표시할 파일을 찾습니다.
 
+mod atomic_write;
 mod attachments;
 mod error;
 mod export;

@@ -32,7 +32,7 @@ const CURATED_FONTS: &[&str] = &[
 ];
 
 /// 세로쓰기용·시스템 내부용 글꼴과 기호·이모지 전용 글꼴을 제외합니다.
-pub(crate) fn is_excluded_font_name(name: &str) -> bool {
+fn is_excluded_font_name(name: &str) -> bool {
     let name = name.trim();
     if name.is_empty() || name.starts_with(['@', '.']) {
         return true;

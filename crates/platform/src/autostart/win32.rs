@@ -5,16 +5,16 @@ use std::os::windows::ffi::OsStrExt;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, WIN32_ERROR};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE,
-    REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteValueW,
-    RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW,
+    RegQueryValueExW, RegSetValueExW,
 };
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, Owned, PCWSTR, w};
 
 use super::{AutoStart, OsAutoStart, PlatformError};
 
 const RUN_PATH: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 
-struct RunKey(HKEY);
+struct RunKey(Owned<HKEY>);
 
 fn check(status: WIN32_ERROR) -> Result<(), PlatformError> {
     status
@@ -41,6 +41,9 @@ impl RunKey {
             )
         };
         check(status)?;
+        #[expect(unsafe_code, reason = "Win32 Run 키 핸들의 소유권 이전")]
+        // SAFETY: RegCreateKeyExW가 성공해 반환한 하위 키 핸들은 RunKey만 소유합니다.
+        let key = unsafe { Owned::new(key) };
         Ok(Self(key))
     }
 
@@ -54,15 +57,10 @@ impl RunKey {
             return Ok(None);
         }
         check(status)?;
+        #[expect(unsafe_code, reason = "Win32 Run 키 핸들의 소유권 이전")]
+        // SAFETY: RegOpenKeyExW가 성공해 반환한 하위 키 핸들은 RunKey만 소유합니다.
+        let key = unsafe { Owned::new(key) };
         Ok(Some(Self(key)))
-    }
-}
-
-impl Drop for RunKey {
-    fn drop(&mut self) {
-        #[expect(unsafe_code, reason = "Win32 FFI: Run 키 해제")]
-        // SAFETY: 성공적으로 연 키만 소유하고 한 번만 닫습니다.
-        let _ = unsafe { RegCloseKey(self.0) };
     }
 }
 
@@ -109,7 +107,7 @@ impl AutoStart for OsAutoStart {
         // SAFETY: 키와 이름은 호출 중 유효하며 size는 쓰기 가능한 버퍼의 바이트 수입니다.
         let status = unsafe {
             RegQueryValueExW(
-                key.0,
+                *key.0,
                 &name,
                 None,
                 Some(&raw mut kind),
@@ -132,7 +130,7 @@ impl AutoStart for OsAutoStart {
             let key = RunKey::create()?;
             #[expect(unsafe_code, reason = "Win32 FFI: 자동 실행 명령 저장")]
             // SAFETY: 키와 이름은 유효하고 data는 널 종료 UTF-16 명령 전체를 포함합니다.
-            let status = unsafe { RegSetValueExW(key.0, &name, None, REG_SZ, Some(&data)) };
+            let status = unsafe { RegSetValueExW(*key.0, &name, None, REG_SZ, Some(&data)) };
             check(status)
         } else {
             let Some(key) = RunKey::open(KEY_SET_VALUE)? else {
@@ -140,7 +138,7 @@ impl AutoStart for OsAutoStart {
             };
             #[expect(unsafe_code, reason = "Win32 FFI: 자동 실행 값 삭제")]
             // SAFETY: 유효한 키에서 검증된 이름의 값만 삭제합니다.
-            let status = unsafe { RegDeleteValueW(key.0, &name) };
+            let status = unsafe { RegDeleteValueW(*key.0, &name) };
             if status == ERROR_FILE_NOT_FOUND {
                 return Ok(());
             }

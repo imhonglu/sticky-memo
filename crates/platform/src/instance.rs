@@ -5,7 +5,7 @@ use crate::PlatformError;
 /// 가드가 살아 있는 동안 같은 앱의 중복 실행을 방지합니다.
 pub struct SingleInstanceGuard {
     #[cfg(target_os = "windows")]
-    handle: windows::Win32::Foundation::HANDLE,
+    _handle: windows::core::Owned<windows::Win32::Foundation::HANDLE>,
     #[cfg(not(target_os = "windows"))]
     id: String,
     #[cfg(not(target_os = "windows"))]
@@ -81,9 +81,9 @@ mod portable {
 
 #[cfg(target_os = "windows")]
 mod win32 {
-    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
-    use windows::core::HSTRING;
+    use windows::core::{HSTRING, Owned};
 
     use super::{PlatformError, SingleInstanceGuard};
 
@@ -96,19 +96,15 @@ mod win32 {
                 let handle = CreateMutexW(None, false, &name).map_err(std::io::Error::from)?;
                 (handle, GetLastError())
             };
-            let guard = Self { handle };
+            #[expect(unsafe_code, reason = "Win32 뮤텍스 핸들의 소유권 이전")]
+            let guard = Self {
+                // SAFETY: 기존 뮤텍스라도 CreateMutexW가 반환한 새 핸들은 가드만 소유합니다.
+                _handle: unsafe { Owned::new(handle) },
+            };
             if status == ERROR_ALREADY_EXISTS {
                 return Err(PlatformError::AlreadyRunning);
             }
             Ok(guard)
-        }
-    }
-
-    impl Drop for SingleInstanceGuard {
-        fn drop(&mut self) {
-            #[expect(unsafe_code, reason = "Win32 FFI: 뮤텍스 핸들 해제")]
-            // SAFETY: 성공한 CreateMutexW 호출에서 받은 핸들을 한 번만 닫습니다.
-            let _ = unsafe { CloseHandle(self.handle) };
         }
     }
 }

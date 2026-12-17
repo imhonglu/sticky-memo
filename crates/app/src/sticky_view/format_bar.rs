@@ -3,26 +3,24 @@
 use std::{cell::OnceCell, rc::Rc};
 
 use gpui_kit::component::{
-    Disableable as _, Icon, Selectable as _, Sizable as _,
+    Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{Input, InputEvent, InputState},
-    popover::{Popover, PopoverState},
+    popover::Popover,
     tooltip::Tooltip,
 };
-use gpui_kit::{
-    Anchor, Div, Entity, SharedString, Subscription, Window, assets::IconName, div, prelude::*, px,
-};
+use gpui_kit::{Anchor, Div, Entity, Subscription, Window, div, prelude::*, px};
 
 use sticky_memo_domain::{AppSettings, BodyFontSize, InlineFormat};
 
 use super::StickyNoteView;
 use crate::{
     app_state::AppStore,
+    font_list::{FontListAppearance, render_font_list},
     shortcuts::LocalShortcut,
     theme::{
-        StickyThemeColors,
-        fonts::{FontCatalog, SYSTEM_DEFAULT_FONT_LABEL},
-        layout, radius, space, sticky_icon_button, typography,
+        StickyThemeColors, fonts::FontCatalog, layout, radius, space, sticky_icon_button,
+        typography,
     },
 };
 
@@ -102,81 +100,41 @@ impl FontPicker {
                     .flex_col()
                     .gap(px(space::XS))
                     .child(Input::new(&font_search).small().cleanable(true))
-                    .child(font_list(&theme, catalog, &query, &store, cx))
+                    .child(render_font_list(
+                        catalog,
+                        &query,
+                        store.read(cx).settings().body_font_family.as_deref(),
+                        &FontListAppearance {
+                            list_id: "sticky-font-list",
+                            item_id_prefix: "sticky-font-",
+                            text: theme.text,
+                            muted_text: theme.muted_text,
+                            hover: theme.header,
+                            row_padding: space::SM,
+                            row_scale: typography::BODY_SM,
+                            row_radius: radius::CONTROL,
+                            row_gap: 0.0,
+                            header_line_height: typography::BODY_SM.line_height,
+                            border: None,
+                            empty_padding: 0.0,
+                        },
+                        |family| {
+                            let store = store.clone();
+                            cx.listener(move |state, _, window, cx| {
+                                if store.update(cx, |store, cx| {
+                                    store.set_body_font_family(
+                                        family.as_deref().map(str::to_owned),
+                                        cx,
+                                    )
+                                }) {
+                                    state.dismiss(window, cx);
+                                }
+                                cx.notify();
+                            })
+                        },
+                    ))
             })
     }
-}
-
-fn font_list(
-    theme: &StickyThemeColors,
-    catalog: &FontCatalog,
-    query: &str,
-    store: &Entity<AppStore>,
-    cx: &Context<'_, PopoverState>,
-) -> impl IntoElement + use<> {
-    let current = store.read(cx).settings().body_font_family.as_deref();
-    let hover = theme.header;
-    let row = |family: Option<&str>| {
-        let selected = family == current;
-        let label = FontCatalog::display_label(family).to_owned();
-        let family = family.map(str::to_owned);
-        let store = store.clone();
-        div()
-            .id(SharedString::from(format!("sticky-font-{label}")))
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .rounded(px(radius::CONTROL))
-            .px(px(space::SM))
-            .py(px(space::XXS))
-            .text_color(theme.text)
-            .hover(move |el| el.bg(hover))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .when_some(family.clone(), Styled::font_family)
-                    .child(label),
-            )
-            .when(selected, |el| el.child(Icon::new(IconName::Check).xsmall()))
-            .on_click(cx.listener(move |state, _, window, cx| {
-                if store.update(cx, |store, cx| {
-                    store.set_body_font_family(family.clone(), cx)
-                }) {
-                    state.dismiss(window, cx);
-                }
-                cx.notify();
-            }))
-    };
-    let mut list = div()
-        .id("sticky-font-list")
-        .max_h(px(144.0))
-        .overflow_y_scroll()
-        .text_size(px(typography::BODY_SM.size))
-        .line_height(px(typography::BODY_SM.line_height))
-        .text_color(theme.muted_text);
-    let (recommended, others) = catalog.filter(query);
-    if SYSTEM_DEFAULT_FONT_LABEL.contains(query.trim()) {
-        list = list.child(row(None));
-    } else if recommended.is_empty() && others.is_empty() {
-        list = list.child("일치하는 글꼴이 없습니다.");
-    }
-    for (title, names) in [("추천 글꼴", recommended), ("시스템 글꼴", others)] {
-        if !names.is_empty() {
-            list = list
-                .child(
-                    div()
-                        .px(px(space::SM))
-                        .py(px(space::XS))
-                        .text_size(px(typography::CAPTION_STRONG.size))
-                        .font_weight(typography::CAPTION_STRONG.weight)
-                        .child(title),
-                )
-                .children(names.into_iter().map(|name| row(Some(name))));
-        }
-    }
-    list
 }
 
 impl StickyNoteView {

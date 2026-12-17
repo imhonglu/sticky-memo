@@ -1,12 +1,13 @@
 //! 메모별 이미지 첨부 파일을 저장하고 본문의 첨부 URI를 검증합니다.
 
 use std::{
-    fs::{self, File},
-    io::{self, Write},
+    fs, io,
     path::{Component, Path, PathBuf},
 };
 
 use sticky_memo_domain::NoteId;
+
+use crate::atomic_write;
 
 /// 메모 본문에서 이미지 첨부 파일을 참조하는 URI 접두사입니다.
 pub const ATTACHMENT_URI_PREFIX: &str = "sticky-attachment://";
@@ -188,15 +189,8 @@ pub fn save_note_attachment(
 }
 
 fn write_attachment(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    let mut file = File::create_new(&tmp)?;
-    let result = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    let result = result.and_then(|()| fs::rename(&tmp, path));
-    if result.is_err() {
-        let _ = fs::remove_file(tmp);
-    }
-    result
+    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    atomic_write::write_temp_file(dir, ".sticky-memo-attachment", bytes)?.persist_replace(path)
 }
 
 /// 첨부 URI가 허용된 파일명 하나를 가리키면 해당 메모의 첨부 경로를 반환합니다.
@@ -702,16 +696,14 @@ mod tests {
     }
 
     #[test]
-    fn temporary_file_collision_preserves_the_existing_file() {
+    fn unrelated_temporary_file_does_not_block_attachment_save() {
         let data = tempfile::TempDir::new().unwrap();
         let tmp = data.path().join("image.tmp");
         fs::write(&tmp, JPEG).unwrap();
         let target = data.path().join("image.png");
-        assert_eq!(
-            write_attachment(&target, PNG).unwrap_err().kind(),
-            io::ErrorKind::AlreadyExists
-        );
+        write_attachment(&target, PNG).unwrap();
         assert_eq!(fs::read(tmp).unwrap(), JPEG);
-        assert!(!target.exists());
+        assert_eq!(fs::read(target).unwrap(), PNG);
+        assert_eq!(fs::read_dir(data.path()).unwrap().count(), 2);
     }
 }

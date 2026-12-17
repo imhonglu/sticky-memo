@@ -36,20 +36,3 @@ pub use window::{
     DEFAULT_STICKY_HEIGHT, DEFAULT_STICKY_WIDTH, MIN_STICKY_HEIGHT, MIN_STICKY_WIDTH, MonitorRect,
     WindowBounds, clamp_bounds_to_monitors, target_monitor_index,
 };
-
-#[cfg(test)]
-mod tests {
-    use crate::color::StickyColor;
-    use crate::note::Note;
-    use crate::window::{WindowBounds, clamp_bounds_to_monitors};
-
-    #[test]
-    fn empty_note_can_be_restored_without_monitors() {
-        let note = Note::new("", StickyColor::default(), time::OffsetDateTime::UNIX_EPOCH);
-        assert_eq!(note.title(), "제목 없는 메모");
-        assert_eq!(
-            clamp_bounds_to_monitors(note.bounds, &[]),
-            WindowBounds::default()
-        );
-    }
-}

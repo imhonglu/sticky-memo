@@ -190,6 +190,8 @@ pub fn target_monitor_index(bounds: &WindowBounds, monitors: &[MonitorRect]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color::StickyColor;
+    use crate::note::Note;
 
     const PRIMARY: MonitorRect = MonitorRect {
         x: 0.0,
@@ -197,6 +199,16 @@ mod tests {
         width: 1000.0,
         height: 800.0,
     };
+
+    #[test]
+    fn empty_note_can_be_restored_without_monitors() {
+        let note = Note::new("", StickyColor::default(), time::OffsetDateTime::UNIX_EPOCH);
+        assert_eq!(note.title(), "제목 없는 메모");
+        assert_eq!(
+            clamp_bounds_to_monitors(note.bounds, &[]),
+            WindowBounds::default()
+        );
+    }
 
     #[test]
     fn target_monitor_requires_both_coordinates() {

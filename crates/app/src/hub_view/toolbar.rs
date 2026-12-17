@@ -6,7 +6,7 @@ use gpui_kit::component::{
     input::Input,
     tooltip::Tooltip,
 };
-use gpui_kit::{Div, SharedString, Window, assets::IconName, div, prelude::*, px};
+use gpui_kit::{Div, SharedString, Window, assets::IconName, base::Toggle, div, prelude::*, px};
 
 use sticky_memo_domain::{NoteColor, StickyColor};
 
@@ -163,8 +163,11 @@ impl NoteHubView {
             .gap(px(space::XS))
             .children(built_in.chain(custom).map(|(color, palette, label)| {
                 let checked = selected == Some(color);
-                div()
-                    .id(color.to_string())
+                let store = self.store.clone();
+                let focus_ring = cx.theme().ring;
+                Toggle::new(color.to_string())
+                    .pressed(checked)
+                    .accessibility_label(label.clone())
                     .flex_shrink_0()
                     .rounded_full()
                     .border_2()
@@ -181,6 +184,7 @@ impl NoteHubView {
                         })
                     })
                     .p(px(layout::SWATCH_RING_GAP))
+                    .focus_visible(move |s| s.border_color(focus_ring))
                     .cursor_pointer()
                     .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
                     .child(
@@ -191,11 +195,11 @@ impl NoteHubView {
                             .border_color(palette.border)
                             .bg(palette.swatch),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.store.update(cx, |store, cx| {
-                            store.set_color_filter((!checked).then_some(color), cx);
+                    .on_change(move |next_pressed, _, _, cx| {
+                        store.update(cx, |store, cx| {
+                            store.set_color_filter(next_pressed.then_some(color), cx);
                         });
-                    }))
+                    })
             }))
     }
 
