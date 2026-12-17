@@ -1,5 +1,7 @@
 //! 클립보드 이미지를 메모에 첨부하고 현재 메모의 로컬 이미지만 표시합니다.
 
+use std::{fs, path::Path};
+
 use gpui_kit::{
     AnyElement, AssetSource as _, ClipboardEntry, ClipboardItem, ImageFormat, Window,
     assets::{IconName, icon_assets},
@@ -12,10 +14,10 @@ use gpui_kit::{
     px,
 };
 
-use sticky_memo_domain::MarkdownBlock;
+use sticky_memo_domain::{MarkdownBlock, NoteId};
 use sticky_memo_storage::{
-    AttachmentFormat, delete_note_attachment, resolve_local_note_attachment_path,
-    save_note_attachment,
+    ATTACHMENT_URI_PREFIX, AttachmentFormat, delete_note_attachment,
+    resolve_local_note_attachment_path, save_note_attachment,
 };
 
 use super::{StickyNoteView, save::SaveScope};
@@ -47,12 +49,45 @@ fn clipboard_image(item: &ClipboardItem) -> Option<(AttachmentFormat, Vec<u8>)> 
     Some((format, image.bytes().to_vec()))
 }
 
-fn body_references_attachment(body: &str, src: &str) -> bool {
-    !src.is_empty()
-        && body
-            .as_bytes()
-            .windows(src.len())
-            .any(|w| w.eq_ignore_ascii_case(src.as_bytes()))
+// 두 경로가 다르다고 확정할 수 없는 경우에는 파일을 보존합니다.
+fn may_be_same_file(candidate: &Path, target: &Path) -> bool {
+    !matches!(
+        (fs::canonicalize(candidate), fs::canonicalize(target)),
+        (Ok(candidate), Ok(target)) if candidate != target
+    )
+}
+
+fn body_references_same_attachment(
+    body: &str,
+    dir: &Path,
+    note_id: NoteId,
+    src: &str,
+    target_path: &Path,
+) -> bool {
+    if body.contains(src) {
+        return true;
+    }
+    // 저장소가 허용하는 접두사에서만 시작하고 get으로 UTF-8 경계를 확인합니다.
+    body.match_indices(ATTACHMENT_URI_PREFIX)
+        .filter_map(|(start, _)| body.get(start..start + src.len()))
+        .filter(|candidate| candidate.eq_ignore_ascii_case(src))
+        .filter_map(|candidate| resolve_local_note_attachment_path(dir, note_id, candidate))
+        .any(|candidate_path| may_be_same_file(&candidate_path, target_path))
+}
+
+fn can_delete_attachment(
+    dir: &Path,
+    note_id: NoteId,
+    src: &str,
+    saved_body: &str,
+    current_body: impl FnOnce() -> String,
+) -> bool {
+    let Some(target_path) = resolve_local_note_attachment_path(dir, note_id, src) else {
+        return false;
+    };
+    // 창 추적이 끝나면 저장을 건너뛰고도 성공을 반환하므로 실제 저장된 본문과 대조합니다.
+    let body = current_body();
+    body == saved_body && !body_references_same_attachment(&body, dir, note_id, src, &target_path)
 }
 
 impl StickyNoteView {
@@ -198,15 +233,10 @@ impl StickyNoteView {
         if !self.flush(SaveScope::Body, cx) {
             return;
         }
-        // 창 추적이 끝나면 저장을 건너뛰고도 성공을 반환하므로 실제 저장된 본문과 대조합니다.
-        let body = self.current_body(cx);
         let store = self.store.read(cx);
-        if !body_references_attachment(&body, src)
-            && store
-                .note(self.note_id)
-                .is_some_and(|note| note.body == body)
-            && let Some(dir) = store.attachment_data_dir()
-            && resolve_local_note_attachment_path(dir, self.note_id, src).is_some()
+        if let Some(dir) = store.attachment_data_dir()
+            && let Some(note) = store.note(self.note_id)
+            && can_delete_attachment(dir, self.note_id, src, &note.body, || self.current_body(cx))
             && let Err(error) = delete_note_attachment(dir, self.note_id, src)
         {
             tracing::warn!(id = %self.note_id, ?error, "사용하지 않는 첨부 파일을 삭제하지 못했습니다.");
@@ -224,20 +254,58 @@ mod tests {
         Image::from_bytes(format, vec![1, 2, 3]).into()
     }
 
+    struct TestDataDir(std::path::PathBuf);
+
+    impl Drop for TestDataDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
-    fn attachment_references_ignore_ascii_case_in_korean_text() {
+    fn attachment_references_follow_the_volume_case_rules() {
+        let id = NoteId::new();
+        let dir = std::env::temp_dir().join(format!("sticky-memo-attachment-{id}"));
+        fs::create_dir(&dir).unwrap();
+        let data = TestDataDir(dir);
+        let dir = &data.0;
+        let files = dir.join("attachments").join(id.to_string());
+        fs::create_dir_all(&files).unwrap();
+        let target = files.join("photo.png");
+        fs::write(&target, b"first").unwrap();
+        let other = files.join("other.png");
+        assert!(may_be_same_file(&other, &target));
+        fs::write(&other, b"other").unwrap();
+        assert!(!may_be_same_file(&other, &target));
         let src = "sticky-attachment://photo.png";
-        let body = "앞\n![사진](sticky-attachment://PHOTO.png)\n뒤";
-        assert!(body_references_attachment(body, src));
-        assert!(body_references_attachment(
-            src,
-            "sticky-attachment://PHOTO.png"
-        ));
-        assert!(!body_references_attachment(body, ""));
-        assert!(!body_references_attachment(
-            body,
-            "sticky-attachment://other.png"
-        ));
+        let references = |body| body_references_same_attachment(body, dir, id, src, &target);
+        assert!(references("앞![사진](sticky-attachment://photo.png)뒤"));
+        assert!(!references("sticky-attachment://other.png"));
+        assert!(!references("sticky-attachment://photo.p한글"));
+        assert!(!references("sticky-attachment://photo.PNG"));
+        assert!(!can_delete_attachment(dir, id, src, src, String::new));
+
+        let alternate = files.join("PHOTO.png");
+        let body = "앞 sticky-attachment://photo.PNG\n![사진](sticky-attachment://PHOTO.png)\n뒤";
+        if alternate.try_exists().unwrap() {
+            assert!(references(body));
+        } else {
+            assert!(!references(body));
+            fs::write(&alternate, b"second").unwrap();
+            assert!(!references(body));
+        }
+    }
+
+    #[test]
+    fn invalid_image_sources_skip_reading_the_body() {
+        let id = NoteId::new();
+        let dir = std::env::temp_dir();
+        for prefix in ["https://example.com/", ATTACHMENT_URI_PREFIX] {
+            let src = format!("{prefix}{}.png", "a".repeat(100_000));
+            assert!(!can_delete_attachment(&dir, id, &src, "", || {
+                panic!("로컬 첨부가 아닌 경우 본문을 읽으면 안 됩니다.")
+            }));
+        }
     }
 
     #[test]

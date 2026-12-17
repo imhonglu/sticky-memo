@@ -240,7 +240,8 @@ function Save-DarkHubImage($Window, $LightHub) {
         $darkHub = $image.meanLuminance
         $delta = [Math]::Round($LightHub - $darkHub, 2)
         $summary.themeLuminance = @{ lightHub = $LightHub; darkHub = $darkHub; delta = $delta }
-        if ($image.bytes -gt 0 -and $image.nonBlackPixels -gt 0 -and $delta -ge 20) {
+        if ($image.bytes -gt 0 -and $image.nonBlackPixels -gt 0 -and $delta -ge 20 -and
+            $timer.Elapsed.TotalSeconds -lt 3) {
             return $image
         }
         $remaining = 3000 - $timer.ElapsedMilliseconds
@@ -303,10 +304,11 @@ db = None
 try:
     db = sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True, timeout=0.1)
     print(db.execute(
-        'SELECT EXISTS(SELECT 1 FROM notes WHERE deleted_at IS NULL AND instr(body, ?) > 0)',
-        (sys.argv[2],)).fetchone()[0])
+        'SELECT EXISTS(SELECT 1 FROM notes WHERE id = ? AND deleted_at IS NULL AND instr(body, ?) > 0)',
+        (sys.argv[2], sys.argv[3])).fetchone()[0])
 except sqlite3.OperationalError as error:
-    if (error.sqlite_errorcode & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+    code = getattr(error, 'sqlite_errorcode', None)
+    if code is None or (code & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
         raise
     print(0)
 finally:
@@ -345,21 +347,26 @@ finally:
                 Where-Object { $_.Length -gt 0 -and $_.Extension -in $extensions -and $_.FullName -notin $existing.FullName }
             foreach ($file in $files) {
                 if ($timer.Elapsed.TotalSeconds -ge 3) { break }
+                $noteId = $file.Directory.Name
                 $uri = "sticky-attachment://$($file.Name)"
-                $found = python -c $query $database $uri
-                if ($LASTEXITCODE -ne 0) { throw 'SQLite 첨부 URI 읽기 전용 조회에 실패했습니다.' }
-                if ($found -ne '1') { continue }
-                return @{
-                    status = 'verified'
-                    uri = $uri
-                    path = [IO.Path]::GetRelativePath($stage, $file.FullName)
-                    bytes = $file.Length
+                $markdown = "![이미지]($uri)"
+                $found = python -c $query $database $noteId $markdown
+                if ($LASTEXITCODE -ne 0) { throw 'SQLite 첨부 이미지 마크다운 읽기 전용 조회에 실패했습니다.' }
+                if ($timer.Elapsed.TotalSeconds -lt 3 -and $found -eq '1') {
+                    return @{
+                        status = 'verified'
+                        uri = $uri
+                        path = [IO.Path]::GetRelativePath($stage, $file.FullName)
+                        bytes = $file.Length
+                    }
                 }
             }
-            Start-Sleep -Milliseconds 100
+            $remaining = 3000 - $timer.ElapsedMilliseconds
+            if ($remaining -le 0) { break }
+            Start-Sleep -Milliseconds ([Math]::Min(100L, $remaining))
         }
         if (!$uri) { throw 'Ctrl+V 전송 후 3초 안에 새 이미지 첨부 파일을 확인하지 못했습니다.' }
-        throw "Ctrl+V 전송 후 3초 안에 SQLite 활성 메모 본문에서 첨부 URI를 확인하지 못했습니다. $uri"
+        throw "Ctrl+V 전송 후 3초 안에 SQLite 활성 메모 $noteId 본문에서 이미지 마크다운을 확인하지 못했습니다. $markdown"
     } finally {
         $pattern.Dispose()
     }
@@ -373,6 +380,7 @@ $summary = [ordered]@{
     firstWindowMs = $null
     windows = @{}
     sqlite = $null
+    themeLuminance = $null
     screenshots = @()
     captureErrors = @()
     clipboardPaste = @{ status = 'not_run' }

@@ -509,19 +509,57 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn linked_attachment_directories_cannot_access_external_files() {
+        check_linked_directories(|link, target| symlink(target, link).unwrap());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn junction_attachment_directories_cannot_access_external_files() {
+        use std::process::Command;
+
+        struct Junction(PathBuf);
+
+        impl Drop for Junction {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir(&self.0);
+            }
+        }
+
+        check_linked_directories(|link, target| {
+            // 임시 경로에 공백이나 셸 특수 문자가 있어도 cmd에는 생성한 상대 경로만 전달합니다.
+            let parent = target.parent().unwrap();
+            // /D로 사용자별 AutoRun 명령이 정션 생성에 개입하지 않도록 합니다.
+            // https://learn.microsoft.com/windows-server/administration/windows-commands/cmd
+            let output = Command::new("cmd")
+                .current_dir(parent)
+                .args(["/D", "/C", "mklink", "/J"])
+                .arg(link.strip_prefix(parent).unwrap())
+                .arg(target.file_name().unwrap())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            Junction(link.to_path_buf())
+        });
+    }
+
+    #[cfg(any(unix, target_os = "windows"))]
+    fn check_linked_directories<G>(create_link: impl Fn(&Path, &Path) -> G) {
         for link_root in [true, false] {
             let data = TestTempDir::new();
             let outside = TestTempDir::new();
             let id = NoteId::new();
             let root = data.path().join("attachments");
-            let external_dir = if link_root {
-                symlink(outside.path(), &root).unwrap();
-                outside.path().join(id.to_string())
+            let (link, external_dir) = if link_root {
+                (root, outside.path().join(id.to_string()))
             } else {
                 fs::create_dir(&root).unwrap();
-                symlink(outside.path(), root.join(id.to_string())).unwrap();
-                outside.path().to_path_buf()
+                (root.join(id.to_string()), outside.path().to_path_buf())
             };
+            let _guard = create_link(&link, outside.path());
+            assert_eq!(
+                fs::canonicalize(&link).unwrap(),
+                fs::canonicalize(outside.path()).unwrap()
+            );
             assert!(matches!(
                 save_note_attachment(data.path(), id, AttachmentFormat::Png, PNG),
                 Err(AttachmentError::InvalidReference)
@@ -546,6 +584,8 @@ mod tests {
                 Err(AttachmentError::InvalidReference)
             ));
             assert!(external_dir.is_dir());
+            assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+            assert_eq!(fs::read_dir(external_dir).unwrap().count(), 1);
             assert_eq!(fs::read(original).unwrap(), PNG);
         }
     }

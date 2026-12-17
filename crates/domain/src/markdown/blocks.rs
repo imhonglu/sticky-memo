@@ -135,7 +135,11 @@ impl MarkdownBlock {
 }
 
 fn opening_fence(line: &str) -> Option<(&str, &str)> {
-    let line = line.trim_start();
+    let spaces = line.bytes().take_while(|&b| b == b' ').count();
+    if spaces >= 4 {
+        return None;
+    }
+    let line = &line[spaces..];
     let marker = line.chars().next()?;
     if !matches!(marker, '`' | '~') {
         return None;
@@ -258,8 +262,7 @@ impl PrefixMode {
     fn checklist_text(self, suffix: &str) -> Option<&str> {
         match self {
             Self::Parse if suffix.is_empty() => Some(""),
-            Self::Parse => suffix.strip_prefix([' ', '\t']),
-            Self::Promote => suffix.strip_prefix(' '),
+            Self::Parse | Self::Promote => suffix.strip_prefix([' ', '\t']),
         }
     }
 }
@@ -500,12 +503,14 @@ mod tests {
         }
         assert_eq!(try_promote_paragraph("+ "), None);
         assert_eq!(try_promote_paragraph("+ [x] 완료"), None);
-        for text in ["[x]", "[x]\t완료"] {
-            assert_eq!(
-                try_promote_paragraph(&format!("- {text}")),
-                Some((MarkdownBlock::BulletList { text: text.into() }, 2))
-            );
-        }
+        assert_eq!(
+            try_promote_paragraph("- [x]"),
+            Some((MarkdownBlock::BulletList { text: "[x]".into() }, 2))
+        );
+        let raw = "- [x]\t완료";
+        let (block, removed) = try_promote_paragraph(raw).unwrap();
+        assert_eq!(removed, 6);
+        assert_eq!(parse_blocks(raw), [block]);
     }
 
     #[test]
@@ -578,6 +583,34 @@ mod tests {
             parse_blocks("a|b\n---|x"),
             [paragraph("a|b"), paragraph("---|x")]
         );
+    }
+
+    #[test]
+    fn fences_allow_up_to_three_leading_spaces_only() {
+        for fence in ["~~~", "```"] {
+            for indent in ["    ", "\t"] {
+                let indented = format!("{indent}{fence}");
+                assert_eq!(parse_blocks(&indented), [paragraph(&indented)]);
+                let code = format!("{indented}\n+ [x] 코드 예시");
+                assert_eq!(
+                    parse_blocks(&format!("{fence}\n{code}\n{fence}")),
+                    [MarkdownBlock::CodeBlock {
+                        lang: String::new(),
+                        code,
+                    }]
+                );
+            }
+            assert_eq!(
+                parse_blocks(&format!("   {fence}\n코드\n   {fence}\n끝")),
+                [
+                    MarkdownBlock::CodeBlock {
+                        lang: String::new(),
+                        code: "코드".into(),
+                    },
+                    paragraph("끝"),
+                ]
+            );
+        }
     }
 
     #[test]

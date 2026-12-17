@@ -100,6 +100,11 @@ fn deleting_one_image_keeps_the_file_referenced_with_different_case(cx: &mut Tes
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("photo.png");
     fs::write(&path, PNG).unwrap();
+    let remaining = dir.join("PHOTO.png");
+    let case_sensitive = !remaining.try_exists().unwrap();
+    if case_sensitive {
+        fs::write(&remaining, PNG).unwrap();
+    }
 
     app.interact(cx, |window, cx| window.click(("delete-image", 0_usize), cx));
     app.assert_saved(cx, "![둘째](sticky-attachment://PHOTO.png)\n");
@@ -108,7 +113,8 @@ fn deleting_one_image_keeps_the_file_referenced_with_different_case(cx: &mut Tes
         [MarkdownBlock::Image { alt, src }, MarkdownBlock::Paragraph { text }]
             if alt == "둘째" && src == "sticky-attachment://PHOTO.png" && text.is_empty()
     ));
-    assert_eq!(fs::read(path).unwrap(), PNG);
+    assert_eq!(fs::read(remaining).unwrap(), PNG);
+    assert_eq!(path.try_exists().unwrap(), !case_sensitive);
 }
 
 #[gpui_kit::test]
