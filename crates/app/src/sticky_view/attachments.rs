@@ -3,8 +3,8 @@
 use std::{fs, path::Path};
 
 use gpui_kit::{
-    AnyElement, AssetSource as _, ClipboardEntry, ClipboardItem, ImageFormat, Window,
-    assets::{IconName, icon_assets},
+    AnyElement, ClipboardEntry, ClipboardItem, ImageFormat, Window,
+    assets::IconName,
     component::{
         Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -23,10 +23,7 @@ use sticky_memo_storage::{
 use super::{StickyNoteView, save::SaveScope};
 use crate::theme::{StickyThemeColors, radius, space, sticky_danger_button, typography};
 
-// GPUI 기본 에셋에 없는 이미지 아이콘 하나만 포함합니다.
-icon_assets!(AttachmentIcons, [ImageOff]);
-
-fn clipboard_image(item: &ClipboardItem) -> Option<(AttachmentFormat, Vec<u8>)> {
+fn clipboard_image(item: &ClipboardItem) -> Option<(AttachmentFormat, &[u8])> {
     // 표를 복사하면 미리보기 이미지가 텍스트보다 먼저 들어올 수도 있습니다.
     if item.entries().iter().any(
         |entry| matches!(entry, ClipboardEntry::String(value) if !value.text().trim().is_empty()),
@@ -46,7 +43,7 @@ fn clipboard_image(item: &ClipboardItem) -> Option<(AttachmentFormat, Vec<u8>)> 
         ImageFormat::Tiff => AttachmentFormat::Tiff,
         ImageFormat::Svg | ImageFormat::Ico | ImageFormat::Pnm => return None,
     };
-    Some((format, image.bytes().to_vec()))
+    Some((format, image.bytes()))
 }
 
 // 두 경로가 다르다고 확정할 수 없는 경우에는 파일을 보존합니다.
@@ -96,16 +93,11 @@ impl StickyNoteView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        let Some((format, bytes)) = cx.read_from_clipboard().as_ref().and_then(clipboard_image)
-        else {
+        let item = cx.read_from_clipboard();
+        let Some((format, bytes)) = item.as_ref().and_then(clipboard_image) else {
             return false;
         };
-        let input = if self.raw_mode {
-            &self.editor
-        } else {
-            &self.wysiwyg.block_input
-        };
-        if input.read(cx).is_composing() {
+        if self.active_input().read(cx).is_composing() {
             return true;
         }
         let Some(data_dir) = self.store.read(cx).attachment_data_dir() else {
@@ -114,7 +106,7 @@ impl StickyNoteView {
             });
             return true;
         };
-        let uri = match save_note_attachment(data_dir, self.note_id, format, &bytes) {
+        let uri = match save_note_attachment(data_dir, self.note_id, format, bytes) {
             Ok(uri) => uri,
             Err(error) => {
                 self.store.update(cx, |store, cx| store.report(error, cx));
@@ -133,7 +125,7 @@ impl StickyNoteView {
             self.schedule_body_save(cx);
         } else {
             self.wysiwyg.insert_image("이미지", uri, window, cx);
-            self.blocks_changed(window, cx);
+            self.blocks_changed(cx);
         }
         self.body_task = None;
         self.flush(SaveScope::Body, cx);
@@ -155,20 +147,12 @@ impl StickyNoteView {
             .attachment_data_dir()
             .and_then(|dir| resolve_local_note_attachment_path(dir, self.note_id, src));
         let fallback = || {
-            let icon = AttachmentIcons
-                .load(&IconName::ImageOff.path())
-                .ok()
-                .flatten()
-                .map_or_else(
-                    || Icon::new(IconName::File),
-                    |svg| Icon::default().data(&svg),
-                );
             div()
                 .flex()
                 .items_center()
                 .gap(px(space::XS))
                 .p(px(space::MD))
-                .child(icon.small())
+                .child(Icon::new(IconName::ImageOff).small())
                 .child("이미지를 표시할 수 없습니다")
                 .into_any_element()
         };
@@ -228,7 +212,7 @@ impl StickyNoteView {
             return;
         }
         self.wysiwyg.remove_block(index, window, cx);
-        self.blocks_changed(window, cx);
+        self.blocks_changed(cx);
         self.body_task = None;
         if !self.flush(SaveScope::Body, cx) {
             return;
@@ -299,20 +283,11 @@ mod tests {
     }
 
     #[test]
-    fn fallback_icon_is_embedded() {
-        let svg = AttachmentIcons
-            .load(&IconName::ImageOff.path())
-            .unwrap()
-            .unwrap();
-        assert!(svg.windows(4).any(|part| part == b"<svg"));
-    }
-
-    #[test]
     fn extracts_png_bytes() {
         let item = ClipboardItem::from(image(ImageFormat::Png));
         assert_eq!(
             clipboard_image(&item),
-            Some((AttachmentFormat::Png, vec![1, 2, 3]))
+            Some((AttachmentFormat::Png, &[1, 2, 3][..]))
         );
     }
 
@@ -323,7 +298,7 @@ mod tests {
         };
         assert_eq!(
             clipboard_image(&item),
-            Some((AttachmentFormat::Jpeg, vec![1, 2, 3]))
+            Some((AttachmentFormat::Jpeg, &[1, 2, 3][..]))
         );
     }
 
@@ -337,7 +312,7 @@ mod tests {
         ] {
             assert_eq!(
                 clipboard_image(&image(format).into()),
-                Some((expected, vec![1, 2, 3]))
+                Some((expected, &[1, 2, 3][..]))
             );
         }
     }
@@ -356,7 +331,7 @@ mod tests {
         item.entries.push(image(ImageFormat::Png));
         assert_eq!(
             clipboard_image(&item),
-            Some((AttachmentFormat::Png, vec![1, 2, 3]))
+            Some((AttachmentFormat::Png, &[1, 2, 3][..]))
         );
     }
 

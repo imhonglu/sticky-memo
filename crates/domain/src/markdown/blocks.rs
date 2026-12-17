@@ -150,14 +150,10 @@ fn opening_fence(line: &str) -> Option<(&str, &str)> {
 }
 
 fn table_separator(line: &str) -> bool {
-    let row = line.trim();
-    let row = row.strip_prefix('|').unwrap_or(row);
-    let row = row.strip_suffix('|').unwrap_or(row);
+    let row = line.trim().trim_prefix('|').trim_suffix('|');
     line.contains('|')
         && row.split('|').all(|cell| {
-            let cell = cell.trim();
-            let cell = cell.strip_prefix(':').unwrap_or(cell);
-            let cell = cell.strip_suffix(':').unwrap_or(cell);
+            let cell = cell.trim().trim_prefix(':').trim_suffix(':');
             !cell.is_empty() && cell.bytes().all(|b| b == b'-')
         })
 }

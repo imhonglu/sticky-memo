@@ -1,5 +1,7 @@
 //! 허브 창 설정 팝오버에 본문 모양, 자동 실행 스위치와 단축키 목록을 표시합니다.
 
+use std::rc::Rc;
+
 use gpui_kit::component::{
     Icon, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT,
     button::{Button, ButtonVariants as _},
@@ -36,7 +38,7 @@ impl NoteHubView {
             .icon(IconName::Settings)
             .tooltip("설정");
         let store = self.store.clone();
-        let font_catalog = self.font_catalog.clone();
+        let catalog = Rc::clone(&self.font_catalog);
         let font_search = self.font_search.clone();
         let hub = *hub;
         Popover::new("settings-popover")
@@ -49,6 +51,9 @@ impl NoteHubView {
             .w(px(layout::SETTINGS_POPOVER_WIDTH))
             .trigger(trigger)
             .content(move |_, window, cx| {
+                let font_catalog = catalog.get_or_init(|| {
+                    FontCatalog::from_system_fonts(cx.text_system().all_font_names())
+                });
                 let settings = store.read(cx).settings();
                 let family = settings.body_font_family.as_deref();
                 let size = settings.body_font_size;
@@ -62,7 +67,7 @@ impl NoteHubView {
                     .child(font_size_row(&hub, size, &store, cx))
                     .child(font_header(&hub, family, &store, cx))
                     .child(Input::new(&font_search).small().cleanable(true))
-                    .child(font_list(&hub, &font_catalog, &query, family, &store, cx))
+                    .child(font_list(&hub, font_catalog, &query, family, &store, cx))
                     .child(
                         text_box(typography::body_scale(size), hub.text)
                             .when_some(family, |el, name| el.font_family(name.to_owned()))

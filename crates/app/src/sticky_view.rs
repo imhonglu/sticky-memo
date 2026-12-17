@@ -144,11 +144,7 @@ impl StickyNoteView {
     }
 
     pub(crate) fn input(&self) -> &Entity<TextareaState> {
-        if self.raw_mode {
-            &self.editor
-        } else {
-            &self.wysiwyg.block_input
-        }
+        self.active_input()
     }
 }
 
