@@ -35,7 +35,7 @@ flowchart TD
 | 크레이트 | 소유 책임 | 금지 경계 |
 | --- | --- | --- |
 | `sticky-memo-domain` | 값 모델(`AppSettings`, `Note`, `NoteId`(UUID v7), `NoteColor`, `StickyColor`, `CustomColorPreset`, `WindowBounds`, `MonitorRect`), 메모 상태 전이 조건, 마크다운 블록 편집·인라인 서식, 체크리스트 집계·토글, 창 좌표 보정·모니터 선택 | 화면 표현 정책, OS API, SQL, 파일 I/O, GPUI 타입, `unsafe` |
-| `sticky-memo-storage` | `NoteRepository`·`SettingsRepository`·`ColorPresetRepository` 트레이트, SQLite WAL과 `busy_timeout`, `user_version` 마이그레이션, FTS5 trigram 검색, 설치형·포터블 경로 해석, `.md` 내보내기 | UI 상태, Win32 FFI, `unsafe` |
+| `sticky-memo-storage` | `NoteRepository`·`SettingsRepository`·`ColorPresetRepository` 트레이트, SQLite WAL과 `busy_timeout`, `user_version` 마이그레이션, FTS5 trigram 검색, 설치형·포터블 경로 해석, `.md` 내보내기, [atomic_write.rs](../crates/storage/src/atomic_write.rs)의 복구·내보내기·첨부용 임시 파일 생성·동기화·정리 | UI 상태, Win32 FFI, `unsafe` |
 | `sticky-memo-platform` | `DesktopBridge`(트레이 `tray-icon`, 전역 단축키 `global-hotkey`, `PlatformEvent`), `AutoStart`/`OsAutoStart`(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), `SingleInstanceGuard`, `active_monitors`, `set_window_always_on_top`(`HWND_TOPMOST`) | SQL, GPUI 뷰 렌더 로직 (Win32 FFI만 제한적 `unsafe`) |
 | `sticky-memo-app` | `AppStore`(`Entity<AppStore>`), 허브 창(`NoteHubView`), 스티키 창(`StickyNoteView`), 색상·스타일, 멀티 창 동기화, 디바운스 자동 저장, 120ms 플랫폼 이벤트 폴링 브리지 | 직접 SQL 작성, 직접 Win32 FFI, `unsafe` |
 
@@ -71,10 +71,11 @@ flowchart TD
 | --- | --- |
 | `main.rs`, `assets.rs` | 앱을 초기화하고 의존성을 조립하며 앱 아이콘과 GPUI 기본 에셋을 제공합니다. |
 | [theme/fonts.rs](../crates/app/src/theme/fonts.rs) | `FontCatalog`는 시스템 글꼴에서 세로쓰기용·내부용·지정된 기호 전용 글꼴과 중복 이름을 제외하고 권장·기타 목록을 구성합니다. 두 목록에서 대소문자를 구분하지 않고 부분 문자열을 검색합니다. |
+| [font_list.rs](../crates/app/src/font_list.rs) | 허브 창 설정과 스티키 창 서식 바에서 글꼴 검색 결과와 현재 선택을 표시합니다. |
 | [theme/oklch.rs](../crates/app/src/theme/oklch.rs), [theme/palette.rs](../crates/app/src/theme/palette.rs) | `derive_custom_sticky_theme`은 배경색에서 OKLCH 팔레트를 파생하고 대비 보정 여부와 최소 대비율을 반환합니다. `resolve_sticky_theme`과 `resolve_color_label`은 프리셋을 찾지 못하면 크림색 테마와 이름을 반환합니다. |
 | `shortcuts.rs` | 원문 전환(`TogglePreview`)과 굵게·기울임·밑줄(`ToggleBold`·`ToggleItalic`·`ToggleUnderline`) 등 앱 액션을 정의합니다. 각각 Windows에서는 `Ctrl+E`·`Ctrl+B`·`Ctrl+I`·`Ctrl+U`, macOS에서는 `⌘E`·`⌘B`·`⌘I`·`⌘U`에 연결합니다. |
 | `relative_time.rs` | 현지 시각을 기준으로 상대 시간과 날짜를 표시합니다. |
-| `app_state.rs`, `app_state/{notes,errors,persistence}.rs` | `AppStore`는 `errors.rs`의 `StoreErrorKind`로 오류를 구분하고 `persistence.rs`에서 편집 저장·설정을 처리합니다. `NoteCatalog`는 전체 목록과 검색 결과를 분리하고 초기 로드 실패 시 환영 메모 생성을 보류합니다. |
+| `app_state.rs`, `app_state/{notes,errors,persistence,settings,colors}.rs` | `AppStore`는 `errors.rs`의 `StoreErrorKind`로 오류를 구분합니다. `persistence.rs`는 편집 저장을, `settings.rs`는 본문 설정과 자동 실행을, `colors.rs`는 메모 색상과 사용자 지정 프리셋을 관리합니다. `NoteCatalog`는 전체 목록과 검색 결과를 분리하고 초기 로드 실패 시 환영 메모 생성을 보류합니다. |
 | `app_state/{pin,windows,placement,lifecycle}.rs` | `WindowRegistry`는 창별 `EffectivePinState`를 보관하고 `PinFailure`는 적용·복원·검증·저장·롤백 실패를 구분합니다. `placement.rs`·`lifecycle.rs`가 디스플레이 배치와 창 열기·복원·닫기를 처리합니다. |
 | `hub_view.rs`, `hub_view/{toolbar,settings,card,feedback}.rs` | 허브 창(`NoteHubView`)에서 메모 목록의 타이틀바·검색·필터, 설정 팝오버, 메모 카드, 오류·실행 취소 배너와 빈 상태를 표시합니다. `settings.rs`는 `시작 시 자동 실행` 스위치와 단축키 요약을 담당합니다. |
 | `sticky_view.rs`, `sticky_view/{editor,persistence,save}.rs` | 스티키 창의 위지윅·원문 편집 전환과 저장·닫기 수명 주기를 조율하고 `EditorSaveState`로 저장과 닫기를 구분합니다. |
@@ -90,13 +91,13 @@ GPUI·Windows UI 회귀 방지 규칙은 [에이전트 작업 지침](../AGENTS.
 
 [AppStore](../crates/app/src/app_state.rs)는 초기화할 때 `SettingsRepository::load_settings`로 본문 설정을 읽습니다. 조회에 실패하면 기본값을 유지하고 `StoreErrorKind::Settings` 오류를 기록합니다.
 
-[persistence.rs](../crates/app/src/app_state/persistence.rs)의 `set_body_font_family`와 `set_body_font_size`는 글꼴 이름을 정규화한 뒤 값이 바뀐 경우에만 `save_settings`를 호출합니다. 저장에 성공하면 공유 설정을 갱신하고 실패하면 직전 값을 유지하며 오류를 기록합니다. 두 메서드는 결과를 구독 중인 뷰에 `cx.notify()`로 알립니다.
+[settings.rs](../crates/app/src/app_state/settings.rs)의 `set_body_font_family`와 `set_body_font_size`는 글꼴 이름을 정규화한 뒤 값이 바뀐 경우에만 `save_settings`를 호출합니다. 저장에 성공하면 공유 설정을 갱신하고 실패하면 직전 값을 유지하며 오류를 기록합니다. 두 메서드는 결과를 구독 중인 뷰에 `cx.notify()`로 알립니다.
 
 #### 사용자 지정 색상 프리셋 수명 주기
 
 `AppStore`는 초기화할 때 `list_color_presets`로 공유 목록을 읽습니다. 조회에 실패하면 빈 목록을 유지하고 `StoreErrorKind::ColorPresets` 오류를 기록합니다.
 
-[persistence.rs](../crates/app/src/app_state/persistence.rs)는 새 프리셋을 목록 끝에 추가하고 수정 시 ID·표시 순서·생성 시각을 유지합니다. 저장소 쓰기에 성공한 뒤 공유 목록을 갱신하고, 실패하면 기존 목록을 유지하며 오류를 기록합니다. 각 작업 결과는 `cx.notify()`로 허브 창과 스티키 창에 알립니다.
+[colors.rs](../crates/app/src/app_state/colors.rs)는 새 프리셋을 목록 끝에 추가하고 수정 시 ID·표시 순서·생성 시각을 유지합니다. 저장소 쓰기에 성공한 뒤 공유 목록을 갱신하고, 실패하면 기존 목록을 유지하며 오류를 기록합니다. 각 작업 결과는 `cx.notify()`로 허브 창과 스티키 창에 알립니다.
 
 `delete_color_preset`이 오류 없이 끝나면 이미 삭제된 ID도 공유 목록에서 제거합니다. 해당 색상 필터가 선택되어 있으면 해제하고, 기본색으로 복원된 메모를 반영하기 위해 메모 목록을 다시 읽습니다.
 

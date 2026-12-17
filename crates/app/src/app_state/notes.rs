@@ -186,7 +186,7 @@ impl<R: NoteRepository> NoteCatalog<R> {
     }
 
     /// 저장소에서 영구 삭제한 뒤 전체 목록에서도 메모를 제거했는지 반환합니다.
-    pub(crate) fn purge(&mut self, id: NoteId) -> Result<bool, StorageError> {
+    pub(super) fn purge(&mut self, id: NoteId) -> Result<bool, StorageError> {
         self.repo.purge(id)?;
         let before = self.notes.len();
         self.notes.retain(|note| note.id != id);

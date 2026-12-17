@@ -9,7 +9,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Anchor, Div, Entity, Focusable as _, SharedString, Subscription, WeakEntity, Window,
-    assets::IconName, div, prelude::*, px,
+    assets::IconName, base::Toggle, div, prelude::*, px,
 };
 
 use sticky_memo_domain::{ColorPresetId, CustomColorPreset, NoteColor, StickyColor};
@@ -179,10 +179,13 @@ fn color_options(
 ) -> Div {
     let swatch = |color: NoteColor, option: StickyThemeColors, label: SharedString| {
         let view = view.clone();
+        let popover = cx.entity().downgrade();
         let checked = color == selected;
         let hover_ring = theme.muted_text.opacity(layout::SWATCH_HOVER_RING_OPACITY);
-        div()
-            .id(color.to_string())
+        let focus_ring = cx.theme().ring;
+        Toggle::new(color.to_string())
+            .pressed(checked)
+            .accessibility_label(label.clone())
             .flex_shrink_0()
             .p(px(layout::SWATCH_RING_GAP))
             .rounded_full()
@@ -195,6 +198,7 @@ fn color_options(
             .when(!checked, |ring| {
                 ring.hover(move |s| s.border_color(hover_ring))
             })
+            .focus_visible(move |s| s.border_color(focus_ring))
             .cursor_pointer()
             .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
             .child(
@@ -212,11 +216,11 @@ fn color_options(
                         dot.child(Icon::new(IconName::Check).xsmall())
                     }),
             )
-            .on_click(cx.listener(move |state, _, window, cx| {
+            .on_change(move |_, _, window, cx| {
                 if let Ok(true) = view.update(cx, |this, cx| this.set_color(color, cx)) {
-                    state.dismiss(window, cx);
+                    let _ = popover.update(cx, |state, cx| state.dismiss(window, cx));
                 }
-            }))
+            })
     };
     let current = presets.iter().find(|p| selected == NoteColor::Custom(p.id));
     let row = || div().flex().flex_wrap().gap(px(space::XS)).occlude();

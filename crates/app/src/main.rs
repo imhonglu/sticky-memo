@@ -5,6 +5,7 @@
 
 mod app_state;
 mod assets;
+mod font_list;
 mod hub_view;
 mod relative_time;
 mod shortcuts;

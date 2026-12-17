@@ -3,9 +3,9 @@
 use std::rc::Rc;
 
 use gpui_kit::component::{
-    Icon, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT,
+    Selectable as _, Sizable as _, TITLE_BAR_HEIGHT,
     button::{Button, ButtonVariants as _},
-    input::Input,
+    input::{Input, InputState},
     popover::{Popover, PopoverState},
     switch::Switch,
 };
@@ -20,10 +20,11 @@ use sticky_memo_platform::HotkeyConfig;
 use super::{NoteHubView, badge_pill, text_box};
 use crate::{
     app_state::AppStore,
+    font_list::{FontListAppearance, render_font_list},
     shortcuts::LocalShortcut,
     theme::{
         HubSurface,
-        fonts::{FONT_PREVIEW_SAMPLE, FontCatalog, SYSTEM_DEFAULT_FONT_LABEL},
+        fonts::{FONT_PREVIEW_SAMPLE, FontCatalog},
         layout, radius, space, typography,
     },
 };
@@ -54,30 +55,7 @@ impl NoteHubView {
                 let font_catalog = catalog.get_or_init(|| {
                     FontCatalog::from_system_fonts(cx.text_system().all_font_names())
                 });
-                let settings = store.read(cx).settings();
-                let family = settings.body_font_family.as_deref();
-                let size = settings.body_font_size;
-                let query = font_search.read(cx).text().to_string();
-                let appearance = div()
-                    .flex()
-                    .flex_col()
-                    .flex_shrink_0()
-                    .gap(px(space::MD))
-                    .child(text_box(typography::CAPTION_STRONG, hub.muted_text).child("모양"))
-                    .child(font_size_row(&hub, size, &store, cx))
-                    .child(font_header(&hub, family, &store, cx))
-                    .child(Input::new(&font_search).small().cleanable(true))
-                    .child(font_list(&hub, font_catalog, &query, family, &store, cx))
-                    .child(
-                        text_box(typography::body_scale(size), hub.text)
-                            .when_some(family, |el, name| el.font_family(name.to_owned()))
-                            .rounded(px(radius::CONTROL))
-                            .border_1()
-                            .border_color(hub.card_border)
-                            .bg(hub.canvas)
-                            .p(px(space::MD))
-                            .child(FONT_PREVIEW_SAMPLE),
-                    );
+                let appearance = appearance_section(&hub, font_catalog, &font_search, &store, cx);
                 let enabled = store.read(cx).auto_start_enabled();
                 let store = store.clone();
                 let switch = Switch::new("auto-start-switch")
@@ -133,6 +111,58 @@ impl NoteHubView {
                     )
             })
     }
+}
+
+fn appearance_section(
+    hub: &HubSurface,
+    font_catalog: &FontCatalog,
+    font_search: &Entity<InputState>,
+    store: &Entity<AppStore>,
+    cx: &Context<'_, PopoverState>,
+) -> Div {
+    let settings = store.read(cx).settings();
+    let family = settings.body_font_family.as_deref();
+    let size = settings.body_font_size;
+    let query = font_search.read(cx).text().to_string();
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .gap(px(space::MD))
+        .child(text_box(typography::CAPTION_STRONG, hub.muted_text).child("모양"))
+        .child(font_size_row(hub, size, store, cx))
+        .child(font_header(hub, family, store, cx))
+        .child(Input::new(font_search).small().cleanable(true))
+        .child(render_font_list(
+            font_catalog,
+            &query,
+            family,
+            &FontListAppearance {
+                list_id: "font-list",
+                item_id_prefix: "font-item-",
+                text: hub.text,
+                muted_text: hub.muted_text,
+                hover: hub.card_hover,
+                row_padding: space::MD,
+                row_scale: typography::BODY,
+                row_radius: 0.0,
+                row_gap: space::XS,
+                header_line_height: typography::CAPTION_STRONG.line_height,
+                border: Some(hub.card_border),
+                empty_padding: space::MD,
+            },
+            |font| select_font(store, font, cx),
+        ))
+        .child(
+            text_box(typography::body_scale(size), hub.text)
+                .when_some(family, |el, name| el.font_family(name.to_owned()))
+                .rounded(px(radius::CONTROL))
+                .border_1()
+                .border_color(hub.card_border)
+                .bg(hub.canvas)
+                .p(px(space::MD))
+                .child(FONT_PREVIEW_SAMPLE),
+        )
 }
 
 fn font_size_row(
@@ -224,75 +254,6 @@ fn font_header(
                     .on_click(select_font(store, None, cx)),
             )
         })
-}
-
-fn font_list(
-    hub: &HubSurface,
-    catalog: &FontCatalog,
-    query: &str,
-    current: Option<&str>,
-    store: &Entity<AppStore>,
-    cx: &Context<'_, PopoverState>,
-) -> impl IntoElement + use<> {
-    let hover = hub.card_hover;
-    let row = |family: Option<&str>| {
-        let selected = family == current;
-        let label = SharedString::from(FontCatalog::display_label(family).to_owned());
-        let font = family.map(|_| label.clone());
-        let item_id = SharedString::from(format!("font-item-{label}"));
-        div()
-            .id(item_id)
-            .flex()
-            .items_center()
-            .gap(px(space::XS))
-            .px(px(space::MD))
-            .py(px(space::XXS))
-            .cursor_pointer()
-            .hover(move |el| el.bg(hover))
-            .on_click(select_font(store, font.clone(), cx))
-            .child(
-                text_box(typography::BODY, hub.text)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .when_some(font, Styled::font_family)
-                    .child(label),
-            )
-            .when(selected, |el| {
-                el.child(Icon::new(IconName::Check).xsmall().text_color(hub.text))
-            })
-    };
-    let mut list = div()
-        .id("font-list")
-        .max_h(px(144.0))
-        .overflow_y_scroll()
-        .border_1()
-        .border_color(hub.card_border)
-        .rounded(px(radius::CONTROL));
-    let show_default = SYSTEM_DEFAULT_FONT_LABEL.contains(query.trim());
-    let (recommended, others) = catalog.filter(query);
-    if show_default {
-        list = list.child(row(None));
-    } else if recommended.is_empty() && others.is_empty() {
-        list = list.child(
-            text_box(typography::BODY_SM, hub.muted_text)
-                .p(px(space::MD))
-                .child("일치하는 글꼴이 없습니다."),
-        );
-    }
-    for (title, names) in [("추천 글꼴", recommended), ("시스템 글꼴", others)] {
-        if !names.is_empty() {
-            list = list
-                .child(
-                    text_box(typography::CAPTION_STRONG, hub.muted_text)
-                        .px(px(space::MD))
-                        .py(px(space::XS))
-                        .child(title),
-                )
-                .children(names.into_iter().map(|name| row(Some(name))));
-        }
-    }
-    list
 }
 
 fn shortcut_rows(hub: &HubSurface) -> [Div; 10] {

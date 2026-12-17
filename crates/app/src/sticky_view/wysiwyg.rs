@@ -7,7 +7,7 @@ use gpui_kit::{
     ScrollHandle, StrikethroughStyle, StyledText, Subscription, UnderlineStyle, Window,
     assets::IconName,
     base::{
-        TextView, TextViewStyle,
+        Checkbox, TextView, TextViewStyle,
         input::{Backspace, InputEvent, MoveDown, MoveUp, Textarea, TextareaState},
     },
     component::{ActiveTheme as _, Icon, Sizable as _, text::TaskToggleEvent},
@@ -467,14 +467,19 @@ impl StickyNoteView {
         size: BodyFontSize,
         cx: &Context<'_, Self>,
     ) -> Div {
+        let view = cx.entity().downgrade();
         div()
             .flex()
             .flex_shrink_0()
             .h(px(size.line_height()))
             .items_center()
             .child(
-                div()
-                    .id(("check", index))
+                Checkbox::new(("check", index))
+                    .checked(checked)
+                    .accessibility_label("할 일 완료")
+                    .tab_stop(false)
+                    // 마우스를 누를 때도 편집기 포커스와 한글 조합을 유지합니다.
+                    .on_any_mouse_down(|_, window, _| window.prevent_default())
                     .size(px(layout::SWATCH_COMPACT))
                     .flex()
                     .items_center()
@@ -497,15 +502,17 @@ impl StickyNoteView {
                                 },
                             ))
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_change(move |_, _, _, cx| {
                         cx.stop_propagation();
-                        if let Some(MarkdownBlock::Checklist { checked, .. }) =
-                            this.wysiwyg.blocks.get_mut(index)
-                        {
-                            *checked = !*checked;
-                            this.save_checkbox(cx);
-                        }
-                    })),
+                        let _ = view.update(cx, |this, cx| {
+                            if let Some(MarkdownBlock::Checklist { checked, .. }) =
+                                this.wysiwyg.blocks.get_mut(index)
+                            {
+                                *checked = !*checked;
+                                this.save_checkbox(cx);
+                            }
+                        });
+                    }),
             )
     }
 

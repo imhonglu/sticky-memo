@@ -1,15 +1,98 @@
-//! 블록 편집과 마크다운 원문, 한글 조합 중의 입력을 검증합니다.
+//! 블록 편집과 마크다운 원문, 한글 조합 중의 입력과 색상 선택을 검증합니다.
+
+use std::time::Duration;
 
 use gpui_kit::{
-    EntityInputHandler as _, Modifiers, TestAppContext, VisualTestContext, base::input::Backspace,
-    point, px, test::TestWindowExt,
+    EntityInputHandler as _, Focusable as _, Role, TestAppContext,
+    base::input::Backspace,
+    test::{TestAppContextExt as _, TestWindowExt},
 };
 
-use sticky_memo_domain::MarkdownBlock;
+use sticky_memo_domain::{MarkdownBlock, NoteColor, StickyColor};
 
 use super::{Fixture, attachments::PNG, finish_autosave};
-use crate::shortcuts::{ToggleBold, TogglePreview};
-use crate::theme::{layout, space};
+use crate::{
+    app_state::AppStore,
+    shortcuts::{ToggleBold, TogglePreview},
+};
+
+#[gpui_kit::test]
+async fn sticky_swatch_keeps_one_color_and_dismisses_on_reselection(cx: &mut TestAppContext) {
+    let app = Fixture::open("회의록", cx);
+    let cream = NoteColor::BuiltIn(StickyColor::Yellow);
+    let sage = NoteColor::BuiltIn(StickyColor::Mint);
+    assert_eq!(app.saved_note(cx).color, sage);
+
+    for selected in [false, true] {
+        app.interact(cx, |window, cx| window.click("color", cx));
+        cx.wait_for(app.window, Duration::from_secs(1), |window, _| {
+            window
+                .try_find(cream.to_string())
+                .is_some_and(|el| el.visible())
+        })
+        .await;
+        app.interact(cx, |window, cx| {
+            let swatch = window.find(cream.to_string());
+            assert_eq!(swatch.role(), Some(Role::Button));
+            assert_eq!(swatch.label(), Some("크림"));
+            assert_eq!(swatch.checked(), Some(selected));
+            assert_eq!(window.find(sage.to_string()).checked(), Some(!selected));
+            window.click(cream.to_string(), cx);
+        });
+        cx.wait_for(app.window, Duration::from_secs(1), |window, _| {
+            window.try_find(cream.to_string()).is_none()
+        })
+        .await;
+        assert_eq!(app.saved_note(cx).color, cream);
+    }
+}
+
+#[gpui_kit::test]
+fn hub_swatch_toggles_filter_by_click_and_keyboard(cx: &mut TestAppContext) {
+    let app = Fixture::open("회의록", cx);
+    app.store.update(cx, AppStore::open_or_focus_hub);
+    cx.run_until_parked();
+    let hub = cx.windows().into_iter().find(|w| *w != app.window).unwrap();
+    let cream = NoteColor::BuiltIn(StickyColor::Yellow);
+    for (key, filtered) in [
+        (None, true),
+        (None, false),
+        (Some("enter"), true),
+        (Some("space"), false),
+    ] {
+        hub.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            if let Some(key) = key {
+                if key == "space" {
+                    window.press("tab", cx);
+                    window.render_frame(cx);
+                    let sage = NoteColor::BuiltIn(StickyColor::Mint);
+                    assert_eq!(window.find(sage.to_string()).focused(), Some(true));
+                    window.press("shift-tab", cx);
+                    window.render_frame(cx);
+                }
+                assert_eq!(window.find(cream.to_string()).focused(), Some(true));
+                window.press(key, cx);
+            } else {
+                window.click(cream.to_string(), cx);
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+        app.store.read_with(cx, |store, _| {
+            assert_eq!(store.filter().color, filtered.then_some(cream));
+            assert_eq!(store.notes().is_empty(), filtered);
+        });
+        hub.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            let swatch = window.find(cream.to_string());
+            assert_eq!(swatch.role(), Some(Role::Button));
+            assert_eq!(swatch.label(), Some("크림"));
+            assert_eq!(swatch.checked(), Some(filtered));
+        })
+        .unwrap();
+    }
+}
 
 #[gpui_kit::test]
 fn typing_promotes_heading_and_continues_checklist(cx: &mut TestAppContext) {
@@ -30,19 +113,43 @@ fn typing_promotes_heading_and_continues_checklist(cx: &mut TestAppContext) {
             MarkdownBlock::Checklist { checked: false, text: next }
         ] if text == "할 일" && next.is_empty()
     ));
-    // 체크박스는 관찰 대상에 등록되지 않은 div이므로 활성 입력란 옆의 중앙을 클릭합니다.
-    app.interact(cx, |window, cx| window.press("up", cx));
-    app.interact(cx, TestWindowExt::render_frame);
-    let bounds = app
-        .input(cx)
-        .read_with(cx, |input, _| input.text_bounds().unwrap());
-    let center = point(
-        bounds.origin.x - px(space::SM + layout::SWATCH_COMPACT / 2.0),
-        bounds.center().y,
-    );
-    VisualTestContext::from_window(app.window, cx).simulate_click(center, Modifiers::default());
-    cx.run_until_parked();
+    let checkbox = ("check", 1_usize);
+    app.interact(cx, |window, cx| window.click(checkbox, cx));
     app.assert_saved(cx, "# 제목\n- [x] 할 일\n- [ ] ");
+    app.interact(cx, |window, cx| {
+        window.render_frame(cx);
+        let task = window.find(checkbox);
+        assert_eq!(task.role(), Some(Role::CheckBox));
+        assert_eq!(task.label(), Some("할 일 완료"));
+        assert_eq!(task.checked(), Some(true));
+    });
+
+    // 비활성 행의 체크박스를 눌러도 입력은 새 항목에서 이어집니다.
+    app.interact(cx, |window, cx| window.input("다음", cx));
+    app.interact(cx, |window, cx| window.press("up", cx));
+    app.interact(cx, |window, cx| window.click(checkbox, cx));
+    app.assert_saved(cx, "# 제목\n- [ ] 할 일\n- [ ] 다음");
+}
+
+#[gpui_kit::test]
+fn clicking_an_inactive_checkbox_preserves_korean_preedit(cx: &mut TestAppContext) {
+    let app = Fixture::open("본문\n- [x] 할 일", cx);
+    let input = app.input(cx);
+    app.interact(cx, |window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "한", Some(0..0), window, cx);
+        });
+    });
+    app.interact(cx, |window, cx| window.click(("check", 1_usize), cx));
+    app.interact(cx, |window, cx| {
+        let input = input.read(cx);
+        assert!(input.focus_handle(cx).is_focused(window));
+        assert!(input.is_composing());
+    });
+    assert!(matches!(
+        &app.blocks(cx)[1],
+        MarkdownBlock::Checklist { checked: false, .. }
+    ));
 }
 
 #[gpui_kit::test]

@@ -16,7 +16,8 @@
 unsaved-recovery.json
 unsaved-recovery.corrupt.*.json
 unsaved-recovery.*.tmp
-.sticky-memo-export-*.tmp
+unsaved-recovery-*.tmp
+.sticky-memo-*.tmp
 .portable
 /data/
 
