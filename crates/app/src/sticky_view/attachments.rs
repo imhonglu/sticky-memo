@@ -254,21 +254,11 @@ mod tests {
         Image::from_bytes(format, vec![1, 2, 3]).into()
     }
 
-    struct TestDataDir(std::path::PathBuf);
-
-    impl Drop for TestDataDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn attachment_references_follow_the_volume_case_rules() {
         let id = NoteId::new();
-        let dir = std::env::temp_dir().join(format!("sticky-memo-attachment-{id}"));
-        fs::create_dir(&dir).unwrap();
-        let data = TestDataDir(dir);
-        let dir = &data.0;
+        let data = tempfile::TempDir::new().unwrap();
+        let dir = data.path();
         let files = dir.join("attachments").join(id.to_string());
         fs::create_dir_all(&files).unwrap();
         let target = files.join("photo.png");

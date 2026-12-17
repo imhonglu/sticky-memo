@@ -118,8 +118,6 @@ fn note_icon_rgba() -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use tray_icon::Rect;
 
     use super::*;
@@ -137,23 +135,10 @@ mod tests {
 
     #[test]
     fn tray_items_keep_menu_order_and_actions() {
-        let mut labels = HashSet::new();
-        let mut actions = HashSet::new();
-        for (label, action) in TRAY_ITEMS {
-            let label = label.trim();
-            assert_ne!(label, "");
-            assert!(labels.insert(label));
-            assert!(actions.insert(action));
-        }
-        assert_eq!(
-            actions,
-            HashSet::from([
-                PlatformEvent::NewNote,
-                PlatformEvent::ShowHub,
-                PlatformEvent::Quit,
-            ])
-        );
-        assert_eq!(TRAY_ITEMS.last().unwrap().1, PlatformEvent::Quit);
+        let actions = HashMap::from(TRAY_ITEMS);
+        assert_eq!(actions.get("새 메모"), Some(&PlatformEvent::NewNote));
+        assert_eq!(actions.get("메모 목록 열기"), Some(&PlatformEvent::ShowHub));
+        assert_eq!(TRAY_ITEMS.last(), Some(&("종료", PlatformEvent::Quit)));
     }
 
     #[test]

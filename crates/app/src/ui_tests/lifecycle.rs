@@ -1,6 +1,6 @@
 //! 스티키 창의 닫기·삭제·복원과 두 창에 공유되는 설정을 검증합니다.
 
-use std::{fs, time::Duration};
+use std::{fs, sync::atomic::Ordering, time::Duration};
 
 use gpui_kit::{
     AnyWindowHandle, Hsla, TestAppContext, VisualTestContext,
@@ -39,11 +39,12 @@ impl Fixture {
         self.interact(cx, |window, cx| {
             window.render_frame(cx);
             let size = window.viewport_size().scale(window.scale_factor());
-            assert!(
-                window.painted_quads().iter().any(|quad| {
-                    quad.bounds.size == size && quad.background == background.into()
-                })
-            );
+            assert!(window.painted_quads().iter().any(|quad| {
+                // 소수 배율에서 양쪽 경계를 반올림하면 크기가 최대 1물리 픽셀 달라진다.
+                (quad.bounds.size.width.0 - size.width.0).abs() <= 1.0
+                    && (quad.bounds.size.height.0 - size.height.0).abs() <= 1.0
+                    && quad.background == background.into()
+            }));
         });
     }
 
@@ -163,12 +164,16 @@ fn flush_all_for_quit_backs_up_only_the_failed_window_and_recovers(cx: &mut Test
 
 #[gpui_kit::test]
 fn toggle_auto_start_enables_and_disables_startup(cx: &mut TestAppContext) {
-    let app = Fixture::open("", cx);
+    let auto_start = FakeAutoStart::default();
+    let recorded = auto_start.state_handle();
+    let app = Fixture::open_with_auto_start("", auto_start, cx);
     app.store.update(cx, |store, cx| {
         assert!(!store.auto_start_enabled());
+        assert!(!recorded.load(Ordering::Relaxed));
         for enabled in [true, false] {
             store.toggle_auto_start(cx);
             assert_eq!(store.auto_start_enabled(), enabled);
+            assert_eq!(recorded.load(Ordering::Relaxed), enabled);
             assert_eq!(store.last_error(), None);
         }
     });
@@ -176,12 +181,16 @@ fn toggle_auto_start_enables_and_disables_startup(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn failed_auto_start_toggle_preserves_state_and_reports_error(cx: &mut TestAppContext) {
-    let app = Fixture::open_with_auto_start("", FakeAutoStart::failing_update(), cx);
+    let auto_start = FakeAutoStart::failing_update();
+    let recorded = auto_start.state_handle();
+    let app = Fixture::open_with_auto_start("", auto_start, cx);
     app.store.update(cx, |store, cx| {
-        let before = store.auto_start_enabled();
+        assert!(!store.auto_start_enabled());
+        assert!(!recorded.load(Ordering::Relaxed));
         assert_eq!(store.last_error(), None);
         store.toggle_auto_start(cx);
-        assert_eq!(store.auto_start_enabled(), before);
+        assert!(!store.auto_start_enabled());
+        assert!(!recorded.load(Ordering::Relaxed));
         assert_eq!(
             store.last_error(),
             Some("시작 시 자동 실행을 변경하지 못했습니다.")

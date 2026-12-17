@@ -2,7 +2,10 @@
 
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use time::UtcOffset;
@@ -15,7 +18,7 @@ use super::AppStore;
 /// 자동 실행 상태를 메모리에 보관하고 조회와 변경 실패를 독립적으로 설정합니다.
 #[derive(Debug, Default)]
 pub(crate) struct FakeAutoStart {
-    enabled: AtomicBool,
+    enabled: Arc<AtomicBool>,
     fail_query: bool,
     fail_update: bool,
 }
@@ -23,9 +26,13 @@ pub(crate) struct FakeAutoStart {
 impl FakeAutoStart {
     pub(crate) fn enabled(enabled: bool) -> Self {
         Self {
-            enabled: AtomicBool::new(enabled),
+            enabled: Arc::new(AtomicBool::new(enabled)),
             ..Self::default()
         }
+    }
+
+    pub(crate) fn state_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.enabled)
     }
 
     pub(crate) fn failing_query() -> Self {

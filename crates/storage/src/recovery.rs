@@ -522,9 +522,13 @@ mod tests {
     #[test]
     fn save_merges_with_existing_file_and_preserves_copy_id() {
         let dir = tempfile::TempDir::new().unwrap();
-        let mut entry = change(NoteId::new(), "수정본");
-        save_unsaved_recovery(dir.path(), std::slice::from_ref(&entry)).unwrap();
-        let copy_id = records(&dir)[0].copy_id;
+        let entries = [
+            change(NoteId::new(), "수정본"),
+            change(NoteId::new(), "유지할 본문"),
+        ];
+        save_unsaved_recovery(dir.path(), &entries).unwrap();
+        let [mut entry, untouched] = entries;
+        let initial = records(&dir);
         let moved = UnsavedNoteRecovery {
             note_id: entry.note_id,
             base_body: None,
@@ -535,9 +539,11 @@ mod tests {
         save_unsaved_recovery(dir.path(), &[moved]).unwrap();
         save_unsaved_recovery(dir.path(), &[]).unwrap();
         let saved = records(&dir);
-        assert_eq!(saved.len(), 1);
+        assert_eq!(saved.len(), 2);
         assert_eq!(saved[0].entry, entry);
-        assert_eq!(saved[0].copy_id, copy_id);
+        assert_eq!(saved[0].copy_id, initial[0].copy_id);
+        assert_eq!(saved[1].entry, untouched);
+        assert_eq!(saved[1].copy_id, initial[1].copy_id);
     }
 
     #[test]

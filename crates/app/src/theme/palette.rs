@@ -352,6 +352,16 @@ mod tests {
         assert!(theme.hover.a < theme.active.a);
         assert!(theme.active.a < theme.accent_tint.a);
         assert!(theme.accent_tint.a <= 1.0);
+        let background = theme.background;
+        let hover = background.blend(theme.hover);
+        let active = background.blend(theme.active);
+        let tint = background.blend(theme.accent_tint);
+        assert_ne!(background, hover);
+        assert_ne!(background, active);
+        assert_ne!(background, tint);
+        assert_ne!(hover, active);
+        assert_ne!(hover, tint);
+        assert_ne!(active, tint);
         assert!(theme.selection.a > 0.0);
         assert!(theme.quote_border.a > 0.0);
     }
@@ -376,7 +386,15 @@ mod tests {
     fn hub_and_papers_share_danger_colors_by_tone() {
         for (label, theme) in test_paper_themes() {
             let hub = hub_surface(theme.is_dark);
-            assert_ne!(theme.error_surface(), theme.background, "{label}");
+            let base = if theme.is_dark {
+                theme.header
+            } else {
+                theme.background
+            };
+            let error = theme.error_surface();
+            assert_eq!(error, base.blend(theme.danger_bg), "{label}");
+            assert_ne!(error, theme.background, "{label}");
+            assert_ne!(error, theme.header, "{label}");
             assert_eq!(hub.danger, theme.danger);
             assert_eq!(hub.danger_bg, theme.danger_bg);
             assert_eq!(hub.danger_active_bg, theme.danger_active_bg);

@@ -230,21 +230,52 @@ mod tests {
     #[test]
     fn markdown_scales_headings_and_code_with_body_presets() {
         for theme in editor_papers() {
-            let sizes = BodyFontSize::ALL.map(|preset| {
+            let metrics = BodyFontSize::ALL.map(|preset| {
                 let style = sticky_markdown_style(&theme, preset);
                 let code = &style.code_block().text;
                 let inline = &style.inline_code_style().text;
                 assert_eq!(inline.font_size, code.font_size);
                 assert!(inline.line_height.is_none());
                 assert!(pixels(code.line_height) > pixels(code.font_size));
-                let headings = (1..=6).map(|level| pixels(style.heading(level).text.font_size));
-                headings.chain([pixels(code.font_size)]).collect::<Vec<_>>()
+                let headings = (1..=6).map(|level| {
+                    let heading = style.heading(level);
+                    (
+                        pixels(heading.text.font_size),
+                        pixels(heading.text.line_height),
+                    )
+                });
+                let blocks = headings
+                    .chain([(pixels(code.font_size), pixels(code.line_height))])
+                    .collect::<Vec<_>>();
+
+                // 디자인 명세 3절의 H1~H6, 코드 순서. 기본값 외에는 2px 단위로 반올림합니다.
+                let heights = match preset {
+                    BodyFontSize::Small => [22., 20., 20., 18., 18., 16., 18.],
+                    BodyFontSize::Medium => [24., 22., 21., 20., 19., 18., 20.],
+                    BodyFontSize::Large => [28., 26., 24., 22., 22., 20., 22.],
+                    BodyFontSize::ExtraLarge => [30., 28., 28., 26., 24., 24., 26.],
+                };
+                for ((_, height), expected) in blocks.iter().zip(heights) {
+                    assert_eq!(*height, px(expected), "{preset}");
+                }
+                blocks
             });
-            for [smaller, larger] in sizes.array_windows() {
-                assert!(smaller.iter().zip(larger).all(|(a, b)| a <= b));
+            for [smaller, larger] in metrics.array_windows() {
+                for ((size, height), (next_size, next_height)) in smaller.iter().zip(larger) {
+                    assert!(size <= next_size);
+                    assert!(height <= next_height);
+                }
             }
-            let [small, .., extra_large] = &sizes;
-            assert!(small.iter().zip(extra_large).all(|(a, b)| a < b));
+            let [small, medium, _, extra_large] = &metrics;
+            assert_eq!(medium[0].0, px(18.0));
+            assert_eq!(medium[2].0, px(15.0));
+            assert_eq!(medium[4].0, px(13.0));
+            assert_eq!(extra_large[0].0, px(23.0));
+            assert_eq!(extra_large[6].0, px(17.0));
+            for ((size, height), (max_size, max_height)) in small.iter().zip(extra_large) {
+                assert!(size < max_size);
+                assert!(height < max_height);
+            }
         }
     }
 

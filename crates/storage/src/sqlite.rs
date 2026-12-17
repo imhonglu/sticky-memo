@@ -953,6 +953,28 @@ mod tests {
     }
 
     #[test]
+    fn failed_update_statement_preserves_note_and_fts_index() {
+        let (repo, note) = repo_with_note("original", StickyColor::Mint);
+        repo.conn
+            .execute_batch(
+                "CREATE TRIGGER fail_update BEFORE UPDATE ON notes
+                 BEGIN SELECT RAISE(ABORT, 'write failed'); END;",
+            )
+            .unwrap();
+        let patch = NotePatch {
+            body: Some("replacement".into()),
+            ..NotePatch::default()
+        };
+        assert!(matches!(
+            repo.update(note.id, &patch, NOW + time::Duration::seconds(1)),
+            Err(StorageError::Sqlite(_))
+        ));
+        assert_eq!(repo.get(note.id).unwrap().as_ref(), Some(&note));
+        assert_eq!(search(&repo, "original"), [note]);
+        assert_eq!(search(&repo, "replacement"), Vec::<Note>::new());
+    }
+
+    #[test]
     fn failed_row_conversion_rolls_back_update_and_restore() {
         let (repo, note) = repo_with_note("original", StickyColor::Mint);
         let later = NOW + time::Duration::seconds(1);

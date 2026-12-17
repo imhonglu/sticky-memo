@@ -122,7 +122,7 @@ mod tests {
         assert!(binding.action().partial_eq(&QuitApp));
         assert_eq!(binding.keystrokes().len(), 1);
         let stroke = binding.keystrokes()[0].inner();
-        assert!(stroke.modifiers.platform);
+        assert_eq!(stroke.modifiers, gpui_kit::Modifiers::command());
         assert_eq!(stroke.key, "q");
     }
 
@@ -133,8 +133,8 @@ mod tests {
             let windows = shortcut.binding(OperatingSystem::Windows);
             let mac = mac.keystrokes()[0].inner();
             let windows = windows.keystrokes()[0].inner();
-            assert!(mac.modifiers.platform && !mac.modifiers.control);
-            assert!(windows.modifiers.control && !windows.modifiers.platform);
+            assert_eq!(mac.modifiers, gpui_kit::Modifiers::command());
+            assert_eq!(windows.modifiers, gpui_kit::Modifiers::control());
             assert_eq!(mac.key, windows.key);
         }
     }

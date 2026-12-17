@@ -328,10 +328,17 @@ mod tests {
             (AttachmentFormat::Tiff, b"II*\0", "tiff"),
             (AttachmentFormat::Tiff, b"MM\0*", "tiff"),
         ];
+        let id = NoteId::new();
+        let dir = Path::new("data").join("attachments").join(id.to_string());
         for &(format, bytes, extension) in cases {
             assert_eq!(format.extension(), extension);
             assert!(format.matches_signature(bytes));
             assert_eq!(AttachmentFormat::detect(bytes), Some(format));
+            let src = format!("{ATTACHMENT_URI_PREFIX}sample.{extension}");
+            assert_eq!(
+                resolve_note_attachment_path(Path::new("data"), id, &src),
+                Some(dir.join(format!("sample.{extension}")))
+            );
         }
     }
 
