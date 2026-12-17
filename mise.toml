@@ -39,7 +39,14 @@ run = ["taplo fmt --check", "typos"]
 # https://embarkstudios.github.io/cargo-deny/cli/index.html
 [tasks.check-common]
 description = "OS 공통 포맷·철자·공급망·라이선스 검사"
-run = ["taplo fmt --check", "cargo fmt --all -- --check", "typos", "cargo deny --locked check"]
+run = [
+  "taplo fmt --check",
+  "cargo fmt --all -- --check",
+  "typos",
+  # 중복 버전 경고는 유지하고 반복되는 의존성 트리만 숨겨 CI 로그를 줄입니다.
+  # https://embarkstudios.github.io/cargo-deny/cli/check.html
+  "cargo deny --locked check --hide-inclusion-graph",
+]
 
 # 검사·문서·테스트 중 Cargo.lock 갱신이 필요하면 즉시 실패하도록 --locked를 사용합니다.
 # https://doc.rust-lang.org/cargo/commands/cargo-build.html#option-cargo-build---locked
@@ -49,7 +56,7 @@ run = [
   "cargo clippy --locked --workspace --all-targets -- -D warnings",
   { task = "doc" },
   { task = "doctest" },
-  "cargo nextest run --locked --workspace",
+  { task = "test" },
 ]
 
 [tasks.doc]

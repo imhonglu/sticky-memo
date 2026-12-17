@@ -4,7 +4,10 @@
 # 참고: https://github.com/crate-ci/typos/blob/master/docs/reference.md
 
 [files]
+# CI에서도 로컬 훅과 같이 .github 등 숨김 경로를 검사하되 Git 메타데이터는 제외합니다.
+ignore-hidden = false
 extend-exclude = [
+  ".git",
   "Cargo.lock",
   "mise.lock",
   "skills-lock.json",
@@ -18,7 +21,6 @@ extend-exclude = [
 # Windows API, GPUI, SQLite에서 사용하는 약어를 허용합니다.
 HWND = "HWND"
 HMONITOR = "HMONITOR"
-DWM = "DWM"
 IME = "IME"
 FTS = "FTS"
 WAL = "WAL"

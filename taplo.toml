@@ -4,5 +4,5 @@
 # 참고: https://taplo.tamasfe.dev/configuration/formatter-options.html
 
 [formatting]
-# rustfmt.toml의 max_width = 100과 열 너비를 통일하기 위해 기본값(80)을 덮어씁니다.
+# Rustfmt 기본 열 너비(100)에 맞추기 위해 Taplo 기본값(80)을 덮어씁니다.
 column_width = 100

@@ -15,7 +15,6 @@ body = """
 {% endif -%}
 {% endfor -%}
 """
-trim = true
 
 [git]
 conventional_commits = true

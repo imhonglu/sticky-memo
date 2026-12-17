@@ -638,15 +638,15 @@ impl StickyNoteView {
             .children(editor.blocks.iter().enumerate().map(|(index, block)| {
                 match block {
                     MarkdownBlock::Image { alt, src } => div()
-                            .flex_shrink_0()
-                            .rounded(px(radius::CARD))
-                            .border_1()
-                            .border_color(theme.border)
-                            // 마크다운 스타일에서 종이의 surface_subtle 색상을 가져옵니다.
-                            .bg(markdown.code_background())
-                            .overflow_hidden()
-                            .child(self.render_image_block(index, alt, src, theme, cx))
-                            .into_any_element(),
+                        .flex_shrink_0()
+                        .rounded(px(radius::CARD))
+                        .border_1()
+                        .border_color(theme.border)
+                        // 마크다운 스타일에서 종이의 surface_subtle 색상을 가져옵니다.
+                        .bg(markdown.code_background())
+                        .overflow_hidden()
+                        .child(self.render_image_block(index, alt, src, theme, cx))
+                        .into_any_element(),
                     _ => self
                         .block_row(index, block, size, &markdown, cx)
                         .into_any_element(),

@@ -175,14 +175,28 @@ jobs:
           TAG: ${{ github.ref_name }}
           EXPECTED_SHA: ${{ needs.build-windows.outputs.commit_sha }}
         run: |
+          set -euo pipefail
           sha256sum -c SHA256SUMS.txt
           resolved_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)"
           if [[ "$resolved_sha" != "$EXPECTED_SHA" ]]; then
             echo "원격 태그 $TAG 커밋($resolved_sha)이 빌드 커밋($EXPECTED_SHA)과 다릅니다." >&2
             exit 1
           fi
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          repo_owner="${GITHUB_REPOSITORY%%/*}"
+          repo_name="${GITHUB_REPOSITORY#*/}"
+          release_state="$(
+            gh api graphql \
+              -F owner="$repo_owner" \
+              -F name="$repo_name" \
+              -F tag="$TAG" \
+              -f query='query($owner: String!, $name: String!, $tag: String!) { repository(owner: $owner, name: $name) { id release(tagName: $tag) { id } } }' \
+              --jq 'if .data.repository.id == null then "MISSING_REPO" elif .data.repository.release != null then "EXISTS" else "NOT_FOUND" end'
+          )"
+          if [ "$release_state" = "EXISTS" ]; then
             echo "릴리스 $TAG 이(가) 이미 존재합니다." >&2
+            exit 1
+          elif [ "$release_state" != "NOT_FOUND" ]; then
+            echo "릴리스 $TAG 조회 상태가 예상과 다릅니다: $release_state" >&2
             exit 1
           fi
 
