@@ -4,6 +4,9 @@
 # 릴리스 패키징 산출물을 제외합니다.
 /dist/
 
+# Windows 스모크 테스트 산출물을 제외합니다.
+/artifacts/windows-smoke/
+
 # Windows 포터블·로컬 실행 시 생성되는 개발용 DB, 로그, 복구 파일을 제외합니다.
 *.sqlite
 *.sqlite-shm
@@ -26,7 +29,6 @@ Thumbs.db
 
 # 로컬 환경 오버라이드 파일을 제외합니다.
 .env
-.env.local
 .env.*
 !.env.example
 mise.local.toml

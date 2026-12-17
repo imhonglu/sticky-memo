@@ -9,7 +9,9 @@
 - **데이터 신뢰성**: 아래 상태의 자동 저장과 크래시 복구, 한글 부분 검색
   - 본문, 창 위치·크기
   - 색상, 상단 고정 상태, 열림 상태
-- **개발 워크플로**: macOS에서 일상 개발, UI 실행, 단위 테스트를 수행하고, GitHub Actions `windows-latest`와 `macos-latest`에서 동일한 `mise run check`를 실행하며, Windows 실기에서 네이티브 동작 검증과 패키징 수행
+- **개발 워크플로**: macOS에서 일상 개발, UI 실행, 단위 테스트를 수행하고 Windows 실기에서 네이티브 동작을 검증하고 패키징합니다.
+  - GitHub Actions는 `windows-latest`에서 `mise run check`를, `macos-latest`에서 `mise run check-rust`를 실행합니다.
+  - CI에서 문서 전용으로 판정한 PR에서는 `windows-latest`에서 `mise run check-docs`만 실행하고 `macos-latest` 작업을 생략합니다.
 - **안전성과 유지보수**: Rust 입문자도 실수하기 어려운 컴파일 타임 경계(단방향 크레이트, `unsafe` 격리, `unwrap`/`panic` 차단)
 
 ## 2. 4개 크레이트 워크스페이스 의존 그래프
@@ -277,7 +279,7 @@ CREATE INDEX IF NOT EXISTS idx_color_presets_order
 | **데이터 저장** | SQLite 단일 DB (`rusqlite` `bundled`, WAL + FTS5) | `.md` 파일 + 인덱스 하이브리드 | 파일명을 지정하지 않아도 본문, 창 좌표, 색상, 열림 상태를 자동 저장합니다. SQLite로 크래시 복구와 한글 검색을 지원하고 `.md` 파일은 내보내기에 사용합니다. |
 | **워크스페이스** | 4개 크레이트 (`domain`/`storage`/`platform`/`app`) | 단일 바이너리 / 2개 크레이트 | GPUI를 빌드하지 않고 도메인과 저장소를 테스트할 수 있습니다. `unsafe`는 `platform`의 Win32 FFI 경계에서만 허용합니다. |
 | **macOS 개발 빌드** | `gpui-kit`의 `gpui-pre` 피처가 활성화하는 `runtime_shaders` | 전체 Xcode 필수 요구 | macOS에서 Command Line Tools만으로 `cargo build`와 `mise run dev`를 실행할 수 있습니다. `xcrun metal`이나 별도의 직접 의존성이 필요하지 않습니다. |
-| **도구·품질 게이트** | 순수 Rust + `mise` (`nextest`, `deny`, `typos`, `taplo`, `lefthook`) | Node 기반 Husky/commitlint 혼합 | Node.js 없이 `mise.toml`로 로컬과 CI에서 동일한 포맷·철자·린트·공급망 검사를 실행하고 로컬 Git 훅에서 Conventional Commits 형식을 검사합니다. |
+| **도구·품질 게이트** | 순수 Rust + `mise` (`nextest`, `deny`, `typos`, `taplo`, `lefthook`) | Node 기반 Husky/commitlint 혼합 | 로컬과 CI는 `mise.toml`에 정의한 포맷·철자·린트·공급망 검사 작업을 공유합니다. 로컬 Git 훅은 Node.js 없이 Conventional Commits 형식을 검사합니다. |
 
 ## 6. 알려진 제약 및 후속 과제
 

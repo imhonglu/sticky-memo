@@ -10,6 +10,7 @@ on:
       - "Cargo.lock"
       - "mise.toml"
       - "mise.lock"
+      - "packaging/icons/app.ico"
       - ".github/workflows/windows-smoke.yml"
       - "scripts/windows-smoke.ps1"
   workflow_dispatch:
@@ -68,7 +69,7 @@ jobs:
 
       - name: Run portable app smoke test
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/windows-smoke.ps1 -Binary target/debug/sticky-memo.exe -OutputDir artifacts/windows-smoke
+        run: ./scripts/windows-smoke.ps1 -Binary target/debug/sticky-memo.exe -OutputDir artifacts/windows-smoke
 
       # 실패해도 남은 로그와 캡처를 14일간 보관합니다. 빌드 실패로 파일이 없으면 경고만 표시합니다.
       # https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#always
