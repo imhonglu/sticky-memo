@@ -1,8 +1,8 @@
 {
   "skills": {
     "agents-authoring": {
-      "commit": "97868ac7a99623fd570fd5302f22a1056fd4c51d",
-      "computedHash": "6b36903ed7de0ab6239821d2fd86898d2b5d96e2319a2501a3d339c2e94557ec",
+      "commit": "28bb2ce0321ab08e19c73c51b95d9d17e8d18d61",
+      "computedHash": "1520210c35e43e5882658bb42839ad116e935eb91449b2bda8444af0a30e0495",
       "skillPath": "skills/agents-authoring/SKILL.md",
       "source": "imhonglu/agent-skills",
       "sourceType": "github"
