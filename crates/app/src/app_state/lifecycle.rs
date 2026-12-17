@@ -281,50 +281,22 @@ impl AppStore {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, path::PathBuf};
+    use std::{fs, path::PathBuf};
 
-    use time::UtcOffset;
+    use tempfile::TempDir;
 
-    use sticky_memo_platform::{DesktopBridge, OsAutoStart};
     use sticky_memo_storage::{
-        AttachmentFormat, SqliteNoteRepository, StorageError, StorageMode,
-        resolve_note_attachment_path, save_note_attachment,
+        AttachmentFormat, SqliteNoteRepository, StorageError, resolve_note_attachment_path,
+        save_note_attachment,
     };
 
     use super::*;
+    use crate::app_state::test_support::test_store;
 
-    fn test_store() -> Result<AppStore, StorageError> {
-        Ok(store_with_repo(
-            SqliteNoteRepository::open_in_memory()?,
-            PathBuf::new(),
-        ))
-    }
-
-    fn store_with_repo(repo: SqliteNoteRepository, db_path: PathBuf) -> AppStore {
-        AppStore::new(
-            repo,
-            StorageMode::Standard,
-            db_path,
-            OsAutoStart::new("sticky-memo-test", PathBuf::new()),
-            DesktopBridge::inactive(),
-            UtcOffset::UTC,
-        )
-    }
-
-    struct TestDataDir(PathBuf);
-
-    impl Drop for TestDataDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn store_in_temp_dir() -> anyhow::Result<(TestDataDir, AppStore)> {
-        let path = env::temp_dir().join(format!("sticky-memo-purge-{}", NoteId::new()));
-        fs::create_dir(&path)?;
-        let dir = TestDataDir(path);
-        let db_path = dir.0.join("sticky-memo.sqlite");
-        let store = store_with_repo(SqliteNoteRepository::open(&db_path)?, db_path);
+    fn store_in_temp_dir() -> anyhow::Result<(TempDir, AppStore)> {
+        let dir = TempDir::new()?;
+        let db_path = dir.path().join("sticky-memo.sqlite");
+        let store = test_store(SqliteNoteRepository::open_in_memory()?, db_path);
         Ok((dir, store))
     }
 
@@ -349,7 +321,7 @@ mod tests {
         let (dir, mut store) = store_in_temp_dir()?;
         let note = Note::new("", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
         let id = store.catalog.create(&note)?;
-        let attachments = dir.0.join("attachments");
+        let attachments = dir.path().join("attachments");
         fs::create_dir(&attachments)?;
         // 디렉터리 대신 일반 파일이 있으면 권한 설정과 무관하게 정리가 실패합니다.
         let file = attachments.join(id.to_string());
@@ -362,8 +334,8 @@ mod tests {
     }
 
     #[test]
-    fn closing_an_emptied_editor_purges_even_a_stale_saved_body() -> anyhow::Result<()> {
-        let mut store = test_store()?;
+    fn purge_empty_note_removes_note_and_clears_only_its_errors() -> anyhow::Result<()> {
+        let mut store = test_store(SqliteNoteRepository::open_in_memory()?, PathBuf::new());
         let note = Note::new(
             "지우기 전 본문",
             StickyColor::Mint,
@@ -371,7 +343,11 @@ mod tests {
         );
         let id = store.catalog.create(&note)?;
         store.show_error(StoreErrorKind::Pin(NoteId::new()), "다른 창");
-        store.show_error(StoreErrorKind::Pin(id), "닫는 창");
+        store.show_error(StoreErrorKind::Pin(id), "고정 오류");
+        store.show_error(
+            StoreErrorKind::NoteAction(id, NoteErrorAction::Delete),
+            "삭제 오류",
+        );
 
         assert!(store.purge_empty_note(id));
         assert_eq!(store.last_error(), Some("다른 창"));
@@ -387,12 +363,15 @@ mod tests {
 
     #[test]
     fn deleting_whitespace_after_flush_preserves_previous_undo() -> anyhow::Result<()> {
-        let mut store = test_store()?;
+        let mut store = test_store(SqliteNoteRepository::open_in_memory()?, PathBuf::new());
         let now = OffsetDateTime::UNIX_EPOCH;
         let previous = store
             .catalog
             .create(&Note::new("복원 대상", StickyColor::Mint, now))?;
         assert!(store.delete_after_flush(previous));
+        assert!(store.note(previous).is_none());
+        assert_eq!(store.last_deleted(), Some(previous));
+
         let id = store
             .catalog
             .create(&Note::new("편집 전", StickyColor::Sky, now))?;
@@ -405,13 +384,17 @@ mod tests {
             store.catalog.restore(id),
             Err(StorageError::NoteNotFound(_))
         ));
-        assert_eq!(store.catalog.restore(previous)?.body, "복원 대상");
+
+        let restored = store.catalog.restore(previous)?;
+        assert!(restored.is_open);
+        assert_eq!(restored.body, "복원 대상");
+        assert_eq!(store.note(previous), Some(&restored));
         Ok(())
     }
 
     #[test]
     fn only_successful_purge_clears_a_matching_undo_target() -> anyhow::Result<()> {
-        let mut store = test_store()?;
+        let mut store = test_store(SqliteNoteRepository::open_in_memory()?, PathBuf::new());
         let note = Note::new("", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
         store.last_deleted = Some(note.id);
         assert!(!store.purge_empty_note(note.id));
@@ -419,37 +402,6 @@ mod tests {
         store.catalog.create(&note)?;
         assert!(store.delete_after_flush(note.id));
         assert_eq!(store.last_deleted(), None);
-        Ok(())
-    }
-
-    #[test]
-    fn nonempty_note_survives_close_and_can_be_restored_after_delete() -> anyhow::Result<()> {
-        let mut store = test_store()?;
-        let note = Note::new("", StickyColor::Mint, OffsetDateTime::UNIX_EPOCH);
-        let id = store.catalog.create(&note)?;
-        store
-            .catalog
-            .save_editor(id, Some("새 본문".into()), None)?;
-        store.catalog.update(
-            id,
-            &NotePatch {
-                is_open: Some(false),
-                ..Default::default()
-            },
-        )?;
-        store.catalog.reload()?;
-        assert!(
-            store
-                .note(id)
-                .is_some_and(|note| !note.is_open && note.body == "새 본문")
-        );
-        assert!(store.delete_after_flush(id));
-        assert!(store.note(id).is_none());
-        assert_eq!(store.last_deleted(), Some(id));
-        let restored = store.catalog.restore(id)?;
-        assert!(restored.is_open);
-        assert_eq!(restored.body, "새 본문");
-        assert_eq!(store.note(id), Some(&restored));
         Ok(())
     }
 

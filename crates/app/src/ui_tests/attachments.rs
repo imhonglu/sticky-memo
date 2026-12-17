@@ -8,12 +8,11 @@ use gpui_kit::{
 };
 
 use sticky_memo_domain::{MarkdownBlock, NoteId};
-use sticky_memo_storage::NoteRepository as _;
 
 use super::{Fixture, finish_autosave};
 
 // 1×1 회색조 + 알파 PNG와 4바이트 경계까지 패딩한 1×1 24비트 BMP입니다.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\
+pub(super) const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\
     \x08\x04\0\0\0\xb5\x1c\x0c\x02\0\0\0\x0bIDAT\x78\xda\x63\x64\xf8\x0f\
     \0\x01\x05\x01\x01\x27\x18\xe3\x66\0\0\0\0IEND\xae\x42\x60\x82";
 const BMP: &[u8] = b"BM\x3a\0\0\0\0\0\0\0\x36\0\0\0\
@@ -30,10 +29,17 @@ impl Fixture {
         cx.dispatch_action(self.window, Paste);
     }
 
-    fn assert_attachment(&self, cx: &TestAppContext, ext: &str, bytes: &[u8]) -> PathBuf {
-        let body = self.db.get(self.id).unwrap().unwrap().body;
+    pub(super) fn assert_attachment(
+        &self,
+        cx: &TestAppContext,
+        prefix: &str,
+        ext: &str,
+        bytes: &[u8],
+    ) -> (String, PathBuf) {
+        let body = self.saved_note(cx).body;
         let filename = body
-            .strip_prefix("![이미지](sticky-attachment://")
+            .strip_prefix(prefix)
+            .and_then(|s| s.strip_prefix("![이미지](sticky-attachment://"))
             .and_then(|s| s.strip_suffix(")\n"))
             .expect("저장된 이미지 마크다운");
         let (stem, suffix) = filename.split_once('.').unwrap();
@@ -45,12 +51,11 @@ impl Fixture {
             .join(self.id.to_string())
             .join(filename);
         assert_eq!(fs::read(&path).unwrap(), bytes);
-        self.assert_saved(cx, &body);
-        path
+        (body, path)
     }
 
     fn assert_image_card(&self, cx: &mut TestAppContext, ext: &str, bytes: &[u8]) -> PathBuf {
-        let path = self.assert_attachment(cx, ext, bytes);
+        let (_, path) = self.assert_attachment(cx, "", ext, bytes);
         let filename = path.file_name().unwrap().to_str().unwrap();
         assert!(matches!(
             self.blocks(cx).as_slice(),
@@ -150,10 +155,9 @@ fn raw_paste_inserts_and_saves_png_markdown(cx: &mut TestAppContext) {
     app.view(cx)
         .read_with(cx, |view, _| assert!(view.blocks().is_none()));
     app.paste_png(cx);
-    app.assert_attachment(cx, "png", PNG);
+    let (body, _) = app.assert_attachment(cx, "", "png", PNG);
     app.view(cx).read_with(cx, |view, cx| {
         assert!(view.blocks().is_none());
-        let body = app.db.get(app.id).unwrap().unwrap().body;
         assert_eq!(view.input().read(cx).value().as_ref(), body);
     });
 }

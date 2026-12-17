@@ -7,7 +7,7 @@ use gpui_kit::{
 
 use sticky_memo_domain::MarkdownBlock;
 
-use super::{Fixture, finish_autosave};
+use super::{Fixture, attachments::PNG, finish_autosave};
 use crate::shortcuts::{ToggleBold, TogglePreview};
 use crate::theme::{layout, space};
 
@@ -181,4 +181,24 @@ fn korean_preedit_guards_blocks_actions_and_paste_until_commit(cx: &mut TestAppC
     ));
     finish_autosave(cx);
     app.assert_saved(cx, "앞\n# 한글");
+
+    input.update(cx, |input, cx| {
+        input.set_selected_range(0.."한글".len(), cx);
+    });
+    for expected in ["**한글**", "한글"] {
+        cx.dispatch_action(app.window, ToggleBold);
+        input.read_with(cx, |input, _| {
+            assert_eq!(input.value().as_ref(), expected);
+            assert_eq!(input.selected_value().as_ref(), "한글");
+        });
+    }
+    app.paste_png(cx);
+    let (body, _) = app.assert_attachment(cx, "앞\n# 한글\n", "png", PNG);
+    assert!(matches!(&app.blocks(cx)[2], MarkdownBlock::Image { .. }));
+
+    cx.dispatch_action(app.window, TogglePreview);
+    app.view(cx).read_with(cx, |view, cx| {
+        assert!(view.blocks().is_none());
+        assert_eq!(view.input().read(cx).value().as_ref(), body);
+    });
 }
