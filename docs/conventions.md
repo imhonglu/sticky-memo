@@ -122,7 +122,9 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 
 헤드리스 UI 통합 테스트는 GPUI `TestAppContext`로 스티키 창을 조작하고 별도 SQLite 연결로 저장 결과를 확인합니다. Windows CI에서는 Win32 실통합 테스트가 실제 창 핸들과 모니터 작업 영역을 사용합니다.
 
-Windows App Smoke는 `crates/**`, 루트 `Cargo.toml`·`Cargo.lock` 또는 스모크 워크플로·스크립트를 변경하는 PR에서 실행합니다. 필수 CI와 분리하며 수동으로도 실행할 수 있습니다. 앱이 검증 중 종료되거나 DB 검증에 실패하면 해당 실행은 실패합니다. Light와 Dark 모드에서 각각 검정 이외의 픽셀이 있는 PNG를 1개 이상 저장해야 합니다.
+[`ci.yml`](../.github/workflows/ci.yml)은 허용 목록에 있는 문서·스킬·템플릿만 변경한 PR에서 `taplo fmt --check`와 `typos`만 실행합니다. 그 외 모든 PR과 `main` 푸시, 수동 실행에서는 `mise run check`로 전체를 검사합니다.
+
+Windows App Smoke는 `crates/**`, 루트 `Cargo.toml`·`Cargo.lock`·`mise.toml`·`mise.lock` 또는 스모크 워크플로·스크립트를 변경하는 PR에서 실행합니다. `windows-smoke.yml`은 `ci.yml`의 `workspace-dev` Rust 캐시를 읽기 전용(`save-if: false`)으로 공유합니다. 필수 CI와 분리하며 수동으로도 실행할 수 있습니다. 앱이 검증 중 종료되거나 DB 검증에 실패하면 해당 실행은 실패합니다. Light와 Dark 모드에서 각각 검정 이외의 픽셀이 있는 PNG를 1개 이상 저장해야 합니다.
 
 클립보드 붙여넣기는 새 첨부 파일이 생성되면 `verified`, 확인할 수 없으면 `skipped_non_interactive`와 사유를 `smoke-summary.json`에 기록합니다. 아티팩트 검토와 Windows 실기 확인은 [릴리스 체크리스트](../packaging/README.md#4-windows-릴리스-전-필수-체크리스트)를 따릅니다.
 
