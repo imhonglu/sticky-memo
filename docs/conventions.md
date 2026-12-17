@@ -134,10 +134,19 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 | 도메인 단위 테스트 | `crates/domain/src/**/*.rs` | `cargo nextest run` | 메모 상태 전이 조건, 체크리스트 파싱/토글, 다중 모니터 좌표 클램핑 |
 | 저장소 테스트 | `crates/storage/src/{sqlite,sqlite/row,migrations,paths,export,recovery}.rs` | `cargo nextest run` | 인메모리/임시 파일 SQLite 마이그레이션, WAL, 상태별 쓰기 조건, 한글·Unicode·NUL 검색, 경로 해석, `.md` 내보내기, 미저장 변경 복구 |
 | 플랫폼 계약 테스트 | `crates/platform/src/**/*.rs` | `cargo nextest run` | 단일 인스턴스, 브리지 이벤트, 아이콘, 단축키 파싱, 자동 실행 명령 조합, 모니터 폴백 |
+| Win32 실통합 테스트 3건 | [`crates/platform/src/window.rs`](../crates/platform/src/window.rs), [`window/monitors.rs`](../crates/platform/src/window/monitors.rs) | Windows CI의 `cargo nextest run` | 상단 고정 설정·해제 후 `WS_EX_TOPMOST`, 폐기된 창 핸들의 오류 처리, 모니터 작업 영역 |
 | 앱 상태 테스트 | `crates/app/src/app_state.rs`, `app_state/*.rs` | `cargo nextest run` | 다중 모니터 창 복원, 저장·복구 흐름 |
+| GPUI 헤드리스 UI 통합 테스트 15건 | [`crates/app/src/ui_tests/`](../crates/app/src/ui_tests/) | `cargo nextest run` | 편집·자동 저장, 한글 조합 중 입력 보호, 이미지 첨부, 삭제·복원, 설정 변경 |
 | 화면 스타일 테스트 | `crates/app/src/theme/*.rs` | `cargo nextest run` | WCAG 색상 대비, 팔레트, 마크다운 스타일 |
 | 편집·저장 상태 테스트 | `crates/app/src/sticky_view/save.rs` | `cargo nextest run` | 본문·좌표 저장 실패와 재시도, 닫기 및 미리보기 전환 조건 |
 | 빌드·스모크 | 로컬 macOS `mise run dev` + CI `windows-latest`, `macos-latest` | `mise run check` | GPUI 컴파일, 린트, 라이선스, 양쪽 OS 타깃 회귀 검증 |
+| Windows 실앱 스모크 | [`.github/workflows/windows-smoke.yml`](../.github/workflows/windows-smoke.yml) | `windows-latest`의 [`scripts/windows-smoke.ps1`](../scripts/windows-smoke.ps1) | 포터블 앱 기동·표시 창, SQLite WAL·환영 메모·필수 테이블, Light/Dark 스크린샷, 클립보드 이미지 붙여넣기 시도 |
+
+헤드리스 UI 통합 테스트는 GPUI `TestAppContext`로 스티키 창을 조작하고 별도 SQLite 연결로 저장 결과를 확인합니다. Windows CI에서는 Win32 실통합 테스트가 실제 창 핸들과 모니터 작업 영역을 사용합니다.
+
+Windows App Smoke는 `crates/**`, 루트 `Cargo.toml`·`Cargo.lock` 또는 스모크 워크플로·스크립트를 변경하는 PR에서 실행합니다. 필수 CI와 분리하며 수동으로도 실행할 수 있습니다. 앱이 검증 중 종료되거나 DB 검증에 실패하면 해당 실행은 실패합니다. Light와 Dark 모드에서 각각 검정 이외의 픽셀이 있는 PNG를 1개 이상 저장해야 합니다.
+
+클립보드 붙여넣기는 새 첨부 파일이 생성되면 `verified`, 확인할 수 없으면 `skipped_non_interactive`와 사유를 `smoke-summary.json`에 기록합니다. 아티팩트 검토와 Windows 실기 확인은 [릴리스 체크리스트](../packaging/README.md#4-windows-릴리스-전-필수-체크리스트)를 따릅니다.
 
 ## 8. 일상 개발 명령
 

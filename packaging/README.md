@@ -45,14 +45,22 @@
 
 ## 4. Windows 릴리스 전 필수 체크리스트
 
+### 빌드 설정과 자동 검증
+
 - [x] [`crates/app/build.rs`](../crates/app/build.rs)에서 `packaging/icons/app.ico`를 [`WindowsResource::set_icon`](https://docs.rs/winresource/latest/winresource/struct.WindowsResource.html#method.set_icon)에 연결하고 아이콘 변경 시 리소스를 다시 컴파일하도록 설정합니다.
 - [x] 릴리스 빌드에서 콘솔 창이 뜨지 않도록 `crates/app/src/main.rs`에 `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`을 적용합니다.
-- [ ] Windows 10/11 실기에서 다음 항목을 검증합니다.
-  - Microsoft 한글 IME 조합
-  - 다중 모니터 DPI 배율(125%/150%)
-  - 트레이 아이콘 복원
-  - `HWND_TOPMOST` 기반 항상 위에 표시
-- [ ] 미서명 프리릴리스는 5절의 절차에 따라 체크섬으로 ZIP의 무결성을, 빌드 출처 증명으로 출처를 확인합니다. Windows SmartScreen 경고가 표시되는지도 확인합니다.
+- [x] [GPUI 헤드리스 UI 통합 테스트 15건](../crates/app/src/ui_tests/)으로 편집·자동 저장, 이미지 첨부, 삭제·복원과 설정 변경을 검증합니다.
+- [x] Windows CI에서 [Win32 창 테스트 2건](../crates/platform/src/window.rs)과 [모니터 테스트 1건](../crates/platform/src/window/monitors.rs)으로 상단 고정 전환 후 `WS_EX_TOPMOST`, 폐기된 창 핸들의 오류 처리, 실제 모니터 작업 영역을 검증합니다.
+- [x] [Windows App Smoke](../.github/workflows/windows-smoke.yml)에서 포터블 앱 기동과 표시 창, SQLite WAL·활성 환영 메모·필수 테이블을 확인하고 Light와 Dark 모드에서 각각 PNG를 1개 이상 저장합니다.
+
+Windows App Smoke는 `Protect main`의 필수 검사와 분리한 비차단 워크플로입니다. 대상 PR에서 실행하거나 GitHub Actions에서 수동으로 실행합니다. `windows-smoke-artifacts`에 14일간 보관하는 `smoke-summary.json`, `stdout.log`, `stderr.log`와 PNG를 확인합니다. 메모 목록은 OS 외관에 따라 바뀌고 스티키 창은 메모의 종이 색상을 유지합니다. `clipboardPaste.status`가 `skipped_non_interactive`이면 진단 사유를 읽고 실기에서 이미지 붙여넣기를 확인합니다.
+
+### Windows 10/11 실기 및 배포 확인
+
+- [ ] Microsoft 한글 IME로 스티키 창에서 입력하고 TSF 후보창의 위치와 조합 중 입력·확정·취소 동작을 확인합니다.
+- [ ] DPI 배율이 125%와 150%인 두 모니터 사이로 메모 목록과 스티키 창을 이동한 뒤 크기·위치와 상단 고정 동작을 확인합니다.
+- [ ] 창을 모두 닫은 뒤 트레이 아이콘과 메뉴를 조작해 메모 목록 열기와 앱 종료를 확인합니다.
+- [ ] 미서명 프리릴리스는 5절의 절차에 따라 체크섬으로 ZIP의 무결성을, 빌드 출처 증명으로 출처를 확인합니다. Windows SmartScreen 평판 경고가 표시되는지도 확인합니다.
 - [ ] 정식 공개 배포를 확대할 때는 실행 파일에 코드 서명을 적용하고 서명의 유효성과 SmartScreen 동작을 확인합니다.
 
 ## 5. 릴리스 절차 및 정책
