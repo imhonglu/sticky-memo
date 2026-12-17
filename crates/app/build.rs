@@ -7,7 +7,7 @@
 #[cfg(target_os = "windows")]
 fn main() -> std::io::Result<()> {
     const ICON_PATH: &str = "../../packaging/icons/app.ico";
-    println!("cargo:rerun-if-changed={ICON_PATH}");
+    println!("cargo::rerun-if-changed={ICON_PATH}");
 
     let mut res = winresource::WindowsResource::new();
     res.set_icon(ICON_PATH);
@@ -16,5 +16,9 @@ fn main() -> std::io::Result<()> {
     res.compile()
 }
 
+// Windows 외 호스트에서는 리소스를 빌드하지 않으므로 패키지 전체 대신 build.rs만 변경 감시 대상으로 지정합니다.
+// https://doc.rust-lang.org/cargo/reference/build-scripts.html#rerun-if-changed
 #[cfg(not(target_os = "windows"))]
-fn main() {}
+fn main() {
+    println!("cargo::rerun-if-changed=build.rs");
+}

@@ -29,9 +29,11 @@ gpui-kit = { version = "0.13.0", default-features = false, features = [
   "assets",
 ] }
 raw-window-handle = "0.6.2"
-# Windows 배포 시 외부 sqlite3.dll 없이 FTS5 포함 최신 SQLite를 정적 내장하기 위해 bundled를 사용합니다.
-# 참고: https://docs.rs/rusqlite/latest/rusqlite/
-rusqlite = { version = "0.44.0", features = ["bundled"] }
+
+# Windows 배포 시 외부 sqlite3.dll 없이 FTS5 포함 최신 SQLite를 정적 내장하고 미사용 캐시·WASM 기본 피처를 제외합니다.
+# https://docs.rs/crate/rusqlite/0.44.0/source/Cargo.toml
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
+
 # 도메인 모델의 직렬화·역직렬화 구현을 필드 정의에서 자동 생성합니다.
 # https://serde.rs/derive.html
 serde = { version = "1.0.230", features = ["derive"] }
@@ -48,9 +50,11 @@ tray-icon = { version = "0.28.0", default-features = false }
 # 생성 시각순으로 정렬할 수 있는 UUID v7을 메모 ID로 생성하고 Serde로 직렬화합니다.
 # https://docs.rs/uuid/latest/uuid/#crate-features
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
-# 바인딩 생성 범위를 줄이기 위해 창 관리·레지스트리·단일 인스턴스 처리에 필요한 Win32 모듈만 선택합니다.
+
+# 바인딩과 프로시저 매크로 컴파일 범위를 줄이기 위해 std와 창·레지스트리·단일 인스턴스용 Win32 모듈만 선택합니다.
 # https://microsoft.github.io/windows-rs/book/rust-getting-started.html
-windows = { version = "0.101.0", features = [
+windows = { version = "0.101.0", default-features = false, features = [
+  "std",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Security",
@@ -99,9 +103,16 @@ missing_crate_level_docs = "warn"
 private_doc_tests = "warn"
 unescaped_backticks = "warn"
 
-# Windows 배포 바이너리 크기를 줄이고 최적화 수준을 높입니다.
-# https://doc.rust-lang.org/cargo/reference/profiles.html#release
+# 워크스페이스 백트레이스 줄 번호는 유지하고 외부 의존성의 디버그 정보를 생략해 빌드·링크·캐시 비용을 줄입니다.
+# https://doc.rust-lang.org/cargo/guide/build-performance.html#reduce-amount-of-generated-debug-information
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
+# 기본 병렬 코드 생성을 유지하면서 Thin LTO로 크레이트 간 최적화를 수행하고 심볼을 제거해 배포 바이너리 크기를 줄입니다.
+# https://doc.rust-lang.org/cargo/reference/profiles.html#lto
 [profile.release]
 lto = "thin"
-codegen-units = 1
 strip = "symbols"
