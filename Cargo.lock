@@ -6866,7 +6866,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "sticky-memo-app"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.2"
 dependencies = [
  "anyhow",
  "gpui-kit",
@@ -6882,7 +6882,7 @@ dependencies = [
 
 [[package]]
 name = "sticky-memo-domain"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.2"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -6892,7 +6892,7 @@ dependencies = [
 
 [[package]]
 name = "sticky-memo-platform"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.2"
 dependencies = [
  "crossbeam-channel",
  "global-hotkey",
@@ -6906,7 +6906,7 @@ dependencies = [
 
 [[package]]
 name = "sticky-memo-storage"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.2"
 dependencies = [
  "directories",
  "rusqlite",
