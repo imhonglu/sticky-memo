@@ -136,27 +136,41 @@ impl AppStore {
 mod tests {
     use std::path::PathBuf;
 
-    use time::UtcOffset;
-
-    use sticky_memo_platform::{DesktopBridge, OsAutoStart};
-    use sticky_memo_storage::{SqliteNoteRepository, StorageMode};
+    use sticky_memo_storage::SqliteNoteRepository;
 
     use super::*;
+    use crate::app_state::test_support::{FakeAutoStart, test_store, test_store_with_auto_start};
 
-    fn test_store(repo: SqliteNoteRepository) -> AppStore {
-        AppStore::new(
-            repo,
-            StorageMode::Standard,
+    #[test]
+    fn startup_loads_enabled_auto_start() -> anyhow::Result<()> {
+        let store = test_store_with_auto_start(
+            SqliteNoteRepository::open_in_memory()?,
             PathBuf::new(),
-            OsAutoStart::new("sticky-memo-test", PathBuf::new()),
-            DesktopBridge::inactive(),
-            UtcOffset::UTC,
-        )
+            FakeAutoStart::enabled(true),
+        );
+        assert!(store.auto_start_enabled());
+        assert_eq!(store.last_error(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_startup_query_leaves_auto_start_disabled_and_records_error() -> anyhow::Result<()> {
+        let store = test_store_with_auto_start(
+            SqliteNoteRepository::open_in_memory()?,
+            PathBuf::new(),
+            FakeAutoStart::failing_query(),
+        );
+        assert!(!store.auto_start_enabled());
+        assert_eq!(
+            store.errors.last().map(|error| error.kind),
+            Some(StoreErrorKind::AutoStart)
+        );
+        Ok(())
     }
 
     #[test]
     fn last_catalog_error_depends_on_kind_even_with_identical_messages() -> anyhow::Result<()> {
-        let mut store = test_store(SqliteNoteRepository::open_in_memory()?);
+        let mut store = test_store(SqliteNoteRepository::open_in_memory()?, PathBuf::new());
         assert!(!store.is_last_error_catalog_load());
         store.show_error(StoreErrorKind::CatalogLoad, CATALOG_LOAD_ERROR);
         assert!(store.is_last_error_catalog_load());
@@ -169,7 +183,7 @@ mod tests {
 
     #[test]
     fn search_and_auto_start_resolve_only_their_own_errors() -> anyhow::Result<()> {
-        let mut store = test_store(SqliteNoteRepository::open_in_memory()?);
+        let mut store = test_store(SqliteNoteRepository::open_in_memory()?, PathBuf::new());
         store.show_error(StoreErrorKind::AutoStart, "자동 실행");
         store.finish_search(Err(StorageError::DataDirUnavailable));
         assert_eq!(store.last_error(), Some("메모를 검색하지 못했습니다."));
@@ -183,7 +197,7 @@ mod tests {
 
     #[test]
     fn resolving_a_pin_preserves_other_notes_and_actions() -> anyhow::Result<()> {
-        let mut store = test_store(SqliteNoteRepository::open_in_memory()?);
+        let mut store = test_store(SqliteNoteRepository::open_in_memory()?, PathBuf::new());
         let first = NoteId::new();
         let second = NoteId::new();
         store.show_error(
@@ -204,7 +218,7 @@ mod tests {
     fn retry_resolves_only_the_matching_action_on_the_same_note() -> anyhow::Result<()> {
         use NoteErrorAction::{Color, Delete, Restore, Save};
 
-        let mut store = test_store(SqliteNoteRepository::open_in_memory()?);
+        let mut store = test_store(SqliteNoteRepository::open_in_memory()?, PathBuf::new());
         let id = NoteId::new();
         let previous = store.last_error();
         for action in [Color, Delete, Restore, Save] {
