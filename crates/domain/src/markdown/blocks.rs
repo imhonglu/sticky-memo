@@ -108,13 +108,25 @@ impl MarkdownBlock {
                 let mark = if *checked { 'x' } else { ' ' };
                 format!("- [{mark}] {text}")
             }
-            Self::BulletList { text } => format!("- {text}"),
+            Self::BulletList { text } => {
+                let mut line = format!("- {text}");
+                if is_divider(&line) {
+                    line.replace_range(..1, "+");
+                }
+                line
+            }
             Self::OrderedList { number, text } => format!("{number}. {text}"),
             Self::Blockquote { text } => format!("> {}", text.replace('\n', "\n> ")),
             Self::CodeBlock { lang, code } => {
-                let longest = code.split(|ch| ch != '`').map(str::len).max().unwrap_or(0);
-                let fence = "`".repeat(3.max(longest + 1));
-                format!("{fence}{lang}\n{code}\n{fence}")
+                let marker = if lang.contains('`') { '~' } else { '`' };
+                let longest = code
+                    .split(|ch| ch != marker)
+                    .map(str::len)
+                    .max()
+                    .unwrap_or(0);
+                let fence = marker.to_string().repeat(3.max(longest + 1));
+                let gap = if lang.starts_with(marker) { " " } else { "" };
+                format!("{fence}{gap}{lang}\n{code}\n{fence}")
             }
             Self::Divider => "---".into(),
             Self::Image { alt, src } => format!("![{alt}]({src})"),
@@ -123,7 +135,11 @@ impl MarkdownBlock {
 }
 
 fn opening_fence(line: &str) -> Option<(&str, &str)> {
-    let line = line.trim_start();
+    let spaces = line.bytes().take_while(|&b| b == b' ').count();
+    if spaces >= 4 {
+        return None;
+    }
+    let line = &line[spaces..];
     let marker = line.chars().next()?;
     if !matches!(marker, '`' | '~') {
         return None;
@@ -230,26 +246,39 @@ fn parse_line(line: &str) -> MarkdownBlock {
         MarkdownBlock::Blockquote {
             text: String::new(),
         }
-    } else if let Some(text) = line.strip_prefix("+ ") {
-        MarkdownBlock::BulletList { text: text.into() }
-    } else if let Some(block) = prefixed_block(line) {
+    } else if let Some(block) = prefixed_block(line, PrefixMode::Parse) {
         block
     } else {
         MarkdownBlock::Paragraph { text: line.into() }
     }
 }
 
-fn prefixed_block(line: &str) -> Option<MarkdownBlock> {
+enum PrefixMode {
+    Parse,
+    Promote,
+}
+
+impl PrefixMode {
+    fn checklist_text(self, suffix: &str) -> Option<&str> {
+        match self {
+            Self::Parse if suffix.is_empty() => Some(""),
+            Self::Parse | Self::Promote => suffix.strip_prefix([' ', '\t']),
+        }
+    }
+}
+
+fn prefixed_block(line: &str, mode: PrefixMode) -> Option<MarkdownBlock> {
     let (prefix, rest) = line.split_once(' ')?;
     Some(match prefix {
         "#" | "##" | "###" => MarkdownBlock::Heading {
             level: u8::try_from(prefix.len()).ok()?,
             text: rest.into(),
         },
-        "-" | "*" => {
+        "+" if matches!(mode, PrefixMode::Promote) => return None,
+        "-" | "*" | "+" => {
             if let Some((marker, suffix)) = rest.split_at_checked(3)
                 && let Some(checked) = marker_state(marker)
-                && let Some(text) = suffix.strip_prefix(' ')
+                && let Some(text) = mode.checklist_text(suffix)
             {
                 MarkdownBlock::Checklist {
                     checked,
@@ -291,7 +320,7 @@ pub fn try_promote_paragraph(text: &str) -> Option<(MarkdownBlock, usize)> {
             text: rest.into(),
         }
     } else {
-        prefixed_block(text)?
+        prefixed_block(text, PrefixMode::Promote)?
     };
     let removed = text.len() - block.text()?.len();
     Some((block, removed))
@@ -451,6 +480,51 @@ mod tests {
     }
 
     #[test]
+    fn checklists_round_trip_with_plus_empty_text_and_tabs() {
+        for (raw, checked, text) in [
+            ("+ [x] 완료", true, "완료"),
+            ("+ [ ] 할 일", false, "할 일"),
+            ("+ [X]", true, ""),
+            ("- [x]", true, ""),
+            ("* [ ]", false, ""),
+            ("- [x]\t완료", true, "완료"),
+        ] {
+            let blocks = parse_blocks(raw);
+            assert_eq!(
+                blocks,
+                [MarkdownBlock::Checklist {
+                    checked,
+                    text: text.into()
+                }]
+            );
+            let mark = if checked { 'x' } else { ' ' };
+            assert_eq!(serialize_blocks(&blocks), format!("- [{mark}] {text}"));
+            assert_eq!(parse_blocks(&serialize_blocks(&blocks)), blocks);
+        }
+        assert_eq!(try_promote_paragraph("+ "), None);
+        assert_eq!(try_promote_paragraph("+ [x] 완료"), None);
+        assert_eq!(
+            try_promote_paragraph("- [x]"),
+            Some((MarkdownBlock::BulletList { text: "[x]".into() }, 2))
+        );
+        let raw = "- [x]\t완료";
+        let (block, removed) = try_promote_paragraph(raw).unwrap();
+        assert_eq!(removed, 6);
+        assert_eq!(parse_blocks(raw), [block]);
+    }
+
+    #[test]
+    fn dash_only_bullets_round_trip_without_becoming_dividers() {
+        for text in ["--", "---", "- -"] {
+            let blocks = [MarkdownBlock::BulletList { text: text.into() }];
+            let raw = format!("+ {text}");
+            assert_eq!(parse_blocks(&raw), blocks);
+            assert_eq!(serialize_blocks(&blocks), raw);
+            assert_eq!(parse_blocks(&serialize_blocks(&blocks)), blocks);
+        }
+    }
+
+    #[test]
     fn quote_prefixes_include_empty_lines() {
         let quote = MarkdownBlock::Blockquote {
             text: "첫\n\n끝\n".into(),
@@ -512,6 +586,34 @@ mod tests {
     }
 
     #[test]
+    fn fences_allow_up_to_three_leading_spaces_only() {
+        for fence in ["~~~", "```"] {
+            for indent in ["    ", "\t"] {
+                let indented = format!("{indent}{fence}");
+                assert_eq!(parse_blocks(&indented), [paragraph(&indented)]);
+                let code = format!("{indented}\n+ [x] 코드 예시");
+                assert_eq!(
+                    parse_blocks(&format!("{fence}\n{code}\n{fence}")),
+                    [MarkdownBlock::CodeBlock {
+                        lang: String::new(),
+                        code,
+                    }]
+                );
+            }
+            assert_eq!(
+                parse_blocks(&format!("   {fence}\n코드\n   {fence}\n끝")),
+                [
+                    MarkdownBlock::CodeBlock {
+                        lang: String::new(),
+                        code: "코드".into(),
+                    },
+                    paragraph("끝"),
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn fences_match_character_and_length_and_protect_inner_blocks() {
         let code = "~~~\n- [ ] 할 일\n```\n\n# 제목\n";
         let blocks = parse_blocks(&format!("~~~~ md\n{code}\n~~~~~\n끝"));
@@ -529,6 +631,29 @@ mod tests {
         assert_eq!(output, format!("````md\n{code}\n````\n끝"));
         assert_eq!(parse_blocks(&output), blocks);
         assert_eq!(parse_blocks("```\n닫지 않음")[0].text(), Some("닫지 않음"));
+    }
+
+    #[test]
+    fn backticks_in_fence_info_round_trip_with_tilde_fences() {
+        let blocks = parse_blocks("~~~ foo`bar\n~~~\n~~~");
+        assert_eq!(
+            blocks,
+            [
+                MarkdownBlock::CodeBlock {
+                    lang: "foo`bar".into(),
+                    code: String::new()
+                },
+                MarkdownBlock::CodeBlock {
+                    lang: String::new(),
+                    code: String::new()
+                }
+            ]
+        );
+        assert_eq!(parse_blocks(&serialize_blocks(&blocks)), blocks);
+
+        let blocks = parse_blocks("~~~~ ~foo`bar\n~~~\n~~~~");
+        assert_eq!(serialize_blocks(&blocks), "~~~~ ~foo`bar\n~~~\n~~~~");
+        assert_eq!(parse_blocks(&serialize_blocks(&blocks)), blocks);
     }
 
     #[test]

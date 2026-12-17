@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Binary,
@@ -121,11 +121,20 @@ function Wait-AppWindow {
         if ([SmokeDesktop]::VisibleWindows($app.Id).Length -gt 0) {
             $summary.firstWindowMs = $timer.ElapsedMilliseconds
             # 첫 창이 열린 뒤 메모 목록과 환영 스티키 창이 모두 그려질 때까지 기다립니다.
-            Start-Sleep -Seconds 2
-            Assert-AppRunning
-            $summary.windows.startup = [SmokeDesktop]::VisibleWindows($app.Id)
+            $ready = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                Assert-AppRunning
+                $windows = [SmokeDesktop]::VisibleWindows($app.Id)
+                $summary.windows.startup = $windows
+                if ($windows.Title -contains 'Sticky Memo' -and $windows.Title -like '* - Sticky Memo') {
+                    Start-Sleep -Milliseconds 500
+                    Assert-AppRunning
+                    return
+                }
+                Start-Sleep -Milliseconds 100
+            } while ($ready.Elapsed.TotalSeconds -lt 3)
             if (!$summary.windows.startup.Length) { throw '기동 직후 앱 창이 모두 사라졌습니다.' }
-            return
+            throw '첫 창 표시 후 3초 안에 메모 목록과 환영 스티키 창을 모두 확인하지 못했습니다.'
         }
         Start-Sleep -Milliseconds 200
     }
@@ -220,13 +229,37 @@ function Save-WindowImage($Window, $FileName) {
     }
 }
 
-function Save-ThemeImages($Theme) {
+function Save-DarkHubImage($Window, $LightHub) {
+    # 테마 변경 알림 뒤 다시 그리기가 늦을 수 있어 허브 휘도가 20 이상 낮아질 때까지 재시도합니다.
+    # https://learn.microsoft.com/windows/win32/winmsg/wm-settingchange
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    Start-Sleep -Milliseconds 500
+    do {
+        Assert-AppRunning
+        $image = Save-WindowImage $Window 'dark-hub.png'
+        $darkHub = $image.meanLuminance
+        $delta = [Math]::Round($LightHub - $darkHub, 2)
+        $summary.themeLuminance = @{ lightHub = $LightHub; darkHub = $darkHub; delta = $delta }
+        if ($image.bytes -gt 0 -and $image.nonBlackPixels -gt 0 -and $delta -ge 20 -and
+            $timer.Elapsed.TotalSeconds -lt 3) {
+            return $image
+        }
+        $remaining = 3000 - $timer.ElapsedMilliseconds
+        if ($remaining -le 0) { break }
+        Start-Sleep -Milliseconds ([Math]::Min(300L, $remaining))
+    } while ($timer.Elapsed.TotalSeconds -lt 3)
+    throw "3초 안에 유효한 허브 화면에서 휘도 감소량 20 이상을 확인하지 못했습니다. Light $LightHub, Dark $darkHub, 차이 $delta"
+}
+
+function Save-ThemeImages($Theme, $LightHub) {
     Assert-AppRunning
     $windows = [SmokeDesktop]::VisibleWindows($app.Id)
     $summary.windows[$Theme] = $windows
     $counts = @{}
     $saved = 0
-    foreach ($window in $windows) {
+    if ('Sticky Memo' -notin $windows.Title) { throw "$Theme 모드에서 메모 목록 창을 찾지 못했습니다." }
+    # 전환이 확인된 뒤 나머지 창을 캡처하도록 허브를 먼저 처리합니다.
+    foreach ($window in ($windows | Sort-Object { $_.Title -ne 'Sticky Memo' })) {
         $kind = if ($window.Title -eq 'Sticky Memo') { 'hub' }
                 elseif ($window.Title -like '* - Sticky Memo') { 'sticky' }
                 else { 'window' }
@@ -234,12 +267,18 @@ function Save-ThemeImages($Theme) {
         $suffix = if ($counts[$kind] -gt 1) { "-$($counts[$kind])" } else { '' }
         $fileName = "$Theme-$kind$suffix.png"
         try {
-            $image = Save-WindowImage $window $fileName
+            $image = if ($fileName -eq 'dark-hub.png') {
+                Save-DarkHubImage $window $LightHub
+            } else {
+                Save-WindowImage $window $fileName
+            }
             $summary.screenshots += $image
             Write-Host "$fileName $($image.width)x$($image.height) | 비검정 픽셀 $($image.nonBlackPixels) | 평균 휘도 $($image.meanLuminance)"
             if ($image.bytes -gt 0 -and $image.nonBlackPixels -gt 0) { $saved++ }
+            elseif ($kind -eq 'hub') { throw "$fileName 화면 내용이 없습니다." }
         } catch {
             $summary.captureErrors += @{ file = $fileName; reason = $_.Exception.Message }
+            if ($kind -eq 'hub') { throw }
         }
         Assert-AppRunning
     }
@@ -252,6 +291,30 @@ function Test-ClipboardPaste {
     if (!$sticky) { throw '붙여넣을 스티키 창을 찾지 못했습니다.' }
     $attachments = Join-Path $stage 'data/attachments'
     $existing = @(Get-ChildItem -LiteralPath $attachments -File -Recurse -ErrorAction SilentlyContinue)
+    $extensions = '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tiff'
+    $database = Join-Path $stage 'data/sticky-memo.sqlite'
+    # 파일 생성 뒤 본문 저장이 늦어질 수 있어 반복마다 읽기 전용 연결로 최신 커밋을 확인합니다.
+    # 기본 잠금 대기(5초)가 폴링 한도를 넘으므로 100ms 뒤 잠금 상태면 다음 반복에서 재시도합니다.
+    # https://docs.python.org/3/library/sqlite3.html#sqlite3.connect
+    $query = @'
+import sqlite3, sys
+from pathlib import Path
+
+db = None
+try:
+    db = sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True, timeout=0.1)
+    print(db.execute(
+        'SELECT EXISTS(SELECT 1 FROM notes WHERE id = ? AND deleted_at IS NULL AND instr(body, ?) > 0)',
+        (sys.argv[2], sys.argv[3])).fetchone()[0])
+except sqlite3.OperationalError as error:
+    code = getattr(error, 'sqlite_errorcode', None)
+    if code is None or (code & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        raise
+    print(0)
+finally:
+    if db is not None:
+        db.close()
+'@
     $pattern = [Drawing.Bitmap]::new(64, 64)
     try {
         $graphics = [Drawing.Graphics]::FromImage($pattern)
@@ -277,21 +340,33 @@ function Test-ClipboardPaste {
         }
         [Windows.Forms.SendKeys]::SendWait("^v")
         $timer = [Diagnostics.Stopwatch]::StartNew()
+        $uri = $null
         while ($timer.Elapsed.TotalSeconds -lt 3) {
             Assert-AppRunning
-            $file = Get-ChildItem -LiteralPath $attachments -Recurse -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.Length -gt 0 -and $_.FullName -notin $existing.FullName } |
-                Select-Object -First 1
-            if ($file) {
-                return @{
-                    status = 'verified'
-                    path = [IO.Path]::GetRelativePath($stage, $file.FullName)
-                    bytes = $file.Length
+            $files = Get-ChildItem -LiteralPath $attachments -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Length -gt 0 -and $_.Extension -in $extensions -and $_.FullName -notin $existing.FullName }
+            foreach ($file in $files) {
+                if ($timer.Elapsed.TotalSeconds -ge 3) { break }
+                $noteId = $file.Directory.Name
+                $uri = "sticky-attachment://$($file.Name)"
+                $markdown = "![이미지]($uri)"
+                $found = python -c $query $database $noteId $markdown
+                if ($LASTEXITCODE -ne 0) { throw 'SQLite 첨부 이미지 마크다운 읽기 전용 조회에 실패했습니다.' }
+                if ($timer.Elapsed.TotalSeconds -lt 3 -and $found -eq '1') {
+                    return @{
+                        status = 'verified'
+                        uri = $uri
+                        path = [IO.Path]::GetRelativePath($stage, $file.FullName)
+                        bytes = $file.Length
+                    }
                 }
             }
-            Start-Sleep -Milliseconds 100
+            $remaining = 3000 - $timer.ElapsedMilliseconds
+            if ($remaining -le 0) { break }
+            Start-Sleep -Milliseconds ([Math]::Min(100L, $remaining))
         }
-        throw 'Ctrl+V 전송 후 3초 안에 새 첨부 파일을 확인하지 못했습니다.'
+        if (!$uri) { throw 'Ctrl+V 전송 후 3초 안에 새 이미지 첨부 파일을 확인하지 못했습니다.' }
+        throw "Ctrl+V 전송 후 3초 안에 SQLite 활성 메모 $noteId 본문에서 이미지 마크다운을 확인하지 못했습니다. $markdown"
     } finally {
         $pattern.Dispose()
     }
@@ -305,6 +380,7 @@ $summary = [ordered]@{
     firstWindowMs = $null
     windows = @{}
     sqlite = $null
+    themeLuminance = $null
     screenshots = @()
     captureErrors = @()
     clipboardPaste = @{ status = 'not_run' }
@@ -340,9 +416,9 @@ try {
     $themeKey.SetValue($themeName, 1, [Microsoft.Win32.RegistryValueKind]::DWord)
     $summary.lightBroadcast = [SmokeDesktop]::NotifyThemeChange()
     $env:RUST_LOG = 'info,sticky_memo=debug'
+    # 배포판과 같이 .portable 마커만 사용해 명령줄 옵션이 자동 감지 회귀를 가리지 않게 합니다.
     $launch = @{
         FilePath = $executable
-        ArgumentList = '--portable'
         WorkingDirectory = $stage
         RedirectStandardOutput = Join-Path $OutputDir 'stdout.log'
         RedirectStandardError = Join-Path $OutputDir 'stderr.log'
@@ -353,11 +429,11 @@ try {
     Wait-AppWindow
     Test-PortableDatabase
     Save-ThemeImages 'light'
+    $lightHub = $summary.screenshots | Where-Object file -EQ 'light-hub.png'
 
     $themeKey.SetValue($themeName, 0, [Microsoft.Win32.RegistryValueKind]::DWord)
     $summary.darkBroadcast = [SmokeDesktop]::NotifyThemeChange()
-    Start-Sleep -Seconds 2
-    Save-ThemeImages 'dark'
+    Save-ThemeImages 'dark' $lightHub.meanLuminance
 
     try {
         $summary.clipboardPaste = Test-ClipboardPaste

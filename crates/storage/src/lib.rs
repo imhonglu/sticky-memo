@@ -8,7 +8,7 @@
 //! [`SettingsRepository`]로 앱 설정을 관리합니다.
 //! [`export_notes_to_dir`]로 메모를 `.md` 파일로 내보냅니다.
 //! [`save_unsaved_recovery`]로 저장에 실패한 변경을 기록하고 [`apply_unsaved_recovery`]로 복구합니다.
-//! [`save_note_attachment`]로 이미지 첨부 파일을 저장하고 [`resolve_note_attachment_path`]로 경로를 찾습니다.
+//! [`save_note_attachment`]로 이미지 첨부 파일을 저장하고 [`resolve_local_note_attachment_path`]로 표시할 파일을 찾습니다.
 
 mod attachments;
 mod error;
@@ -23,8 +23,8 @@ mod test_temp_dir;
 
 pub use attachments::{
     ATTACHMENT_URI_PREFIX, AttachmentError, AttachmentFormat, MAX_ATTACHMENT_BYTES,
-    delete_note_attachment, purge_note_attachments, resolve_note_attachment_path,
-    save_note_attachment,
+    delete_note_attachment, purge_note_attachments, resolve_local_note_attachment_path,
+    resolve_note_attachment_path, save_note_attachment,
 };
 pub use error::StorageError;
 pub use export::{export_note_markdown, export_notes_to_dir};

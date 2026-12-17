@@ -118,7 +118,7 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 | 화면 스타일 테스트 | `crates/app/src/theme.rs`, `crates/app/src/theme/*.rs` | `cargo nextest run` | WCAG 색상 대비, 팔레트, 마크다운 스타일 |
 | 편집·저장 상태 테스트 | `crates/app/src/sticky_view/save.rs` | `cargo nextest run` | 본문·좌표 저장 실패와 재시도, 닫기 및 위지윅·원문 전환 조건 |
 | 빌드·스모크 | 로컬 macOS `mise run dev` + CI `windows-latest`, `macos-latest` | Windows `mise run check`, macOS `mise run check-rust` | GPUI 컴파일, 린트, 라이선스, 양쪽 OS 타깃 회귀 검증 |
-| Windows 실앱 스모크 | [`.github/workflows/windows-smoke.yml`](../.github/workflows/windows-smoke.yml) | `windows-latest`의 [`scripts/windows-smoke.ps1`](../scripts/windows-smoke.ps1) | 포터블 앱 기동·표시 창, SQLite WAL·환영 메모·필수 테이블, Light/Dark 스크린샷, 클립보드 이미지 붙여넣기 시도 |
+| Windows 실앱 스모크 | [`.github/workflows/windows-smoke.yml`](../.github/workflows/windows-smoke.yml) | `windows-latest`의 [`scripts/windows-smoke.ps1`](../scripts/windows-smoke.ps1) | `.portable` 자동 감지·표시 창, SQLite WAL·환영 메모·필수 테이블, Light/Dark 허브 창 휘도 비교, 클립보드 이미지와 본문 저장 확인 |
 
 헤드리스 UI 통합 테스트는 GPUI `TestAppContext`로 스티키 창을 조작하고 별도 SQLite 연결로 저장 결과를 확인합니다. Windows CI에서는 Win32 실통합 테스트가 실제 창 핸들과 모니터 작업 영역을 사용합니다.
 
@@ -128,9 +128,17 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 
 `main` 푸시 시 `windows-latest`는 일반 디버그 빌드도 실행해 `windows-smoke.yml`과 공유하는 `workspace-dev` 캐시에 일반 앱 의존성까지 저장합니다.
 
-Windows App Smoke는 `crates/**`, 루트 `Cargo.toml`·`Cargo.lock`·`mise.toml`·`mise.lock` 또는 스모크 워크플로·스크립트를 변경하는 PR에서 실행합니다. `windows-smoke.yml`은 공유 캐시를 읽기 전용(`save-if: false`)으로 사용합니다. 필수 CI와 분리하며 수동으로도 실행할 수 있습니다. 앱이 검증 중 종료되거나 DB 검증에 실패하면 해당 실행은 실패합니다. Light와 Dark 모드에서 각각 검정 이외의 픽셀이 있는 PNG를 1개 이상 저장해야 합니다.
+Windows App Smoke는 `crates/**`, 루트 `Cargo.toml`·`Cargo.lock`·`mise.toml`·`mise.lock` 또는 스모크 워크플로·스크립트를 변경하는 PR에서 실행합니다. `windows-smoke.yml`은 공유 캐시를 읽기 전용(`save-if: false`)으로 사용합니다. 필수 CI와 분리하며 수동으로도 실행할 수 있습니다.
 
-클립보드 붙여넣기는 새 첨부 파일이 생성되면 `verified`, 확인할 수 없으면 `skipped_non_interactive`와 사유를 `smoke-summary.json`에 기록합니다. 아티팩트 검토와 Windows 실기 확인은 [릴리스 체크리스트](../packaging/README.md#4-windows-릴리스-전-필수-체크리스트)를 따릅니다.
+실행 파일 옆에 `.portable` 마커를 만들고 명령줄 옵션 없이 앱을 시작해 포터블 모드 자동 감지를 확인합니다. 검증 중 앱이 종료되거나 `data/sticky-memo.sqlite` 검증에 실패하면 실행이 실패합니다. Light와 Dark 모드에서 각각 검정 이외의 픽셀이 있는 허브 창 PNG를 저장합니다. Dark 캡처를 시작한 지 3초가 되기 전에 허브 창 평균 휘도가 Light보다 20 이상 낮아져야 합니다. 두 휘도와 감소량은 `smoke-summary.json`의 `themeLuminance`에 기록합니다.
+
+같은 파일의 `clipboardPaste.status`는 붙여넣기 검사 전까지 `not_run`이며 검사 결과는 다음과 같이 기록합니다.
+
+- `verified`는 `Ctrl+V` 전송 후 3초가 되기 전에 새 이미지 파일과 SQLite 본문 저장을 모두 확인한 경우입니다. 파일 크기가 0보다 크고, 부모 디렉터리명과 ID가 같은 활성 메모의 본문에 `![이미지](sticky-attachment://<파일명>)` 전체가 있어야 합니다.
+- `skipped_non_interactive`는 클립보드에서 `CF_DIB`를 읽을 수 없거나 표시 중인 스티키 창에 포커스를 설정할 수 없어 키 입력을 생략한 경우입니다. 사유를 함께 기록합니다.
+- `failed`는 스티키 창이 사라지거나 제한 시간 안에 파일과 본문을 모두 확인하지 못하는 등 검사 중 오류가 발생한 경우입니다. 사유를 기록하고 스모크 실행도 실패로 처리합니다.
+
+아티팩트 검토와 Windows 실기 확인은 [릴리스 체크리스트](../packaging/README.md#4-windows-릴리스-전-필수-체크리스트)를 따릅니다.
 
 ## 8. 일상 개발 명령
 

@@ -74,7 +74,9 @@ jobs:
     name: Check (windows-latest)
     needs: scope
 
-    # 범위 판정에 실패하면 전체 검사를 실행하고 워크플로가 취소되면 검사를 시작하지 않습니다.
+    # 범위 판정이 성공하고 출력이 false일 때만 문서 검사로 축소해 출력 누락 시에도 전체 검사를 실행합니다.
+    # https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#needs-context
+    # 워크플로가 취소되면 검사를 시작하지 않습니다.
     # https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions
     if: success() || failure()
     runs-on: windows-latest
@@ -98,7 +100,7 @@ jobs:
           # 도구 설치 시간을 줄이기 위해 문서 검사와 전체 검사에 필요한 도구만 지정합니다.
           # https://github.com/jdx/mise-action#usage
           install_args: >-
-            ${{ (needs.scope.result != 'success' || needs.scope.outputs.full_check == 'true')
+            ${{ (needs.scope.result != 'success' || needs.scope.outputs.full_check != 'false')
             && '--locked rust cargo-nextest cargo-deny typos taplo' || '--locked typos taplo' }}
         env:
           MISE_LOCKED: "1"
@@ -106,12 +108,12 @@ jobs:
       # Windows 스모크가 main의 의존성 캐시를 재사용하도록 작업 간 키를 통일합니다.
       # https://github.com/Swatinem/rust-cache#example-usage
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: needs.scope.result != 'success' || needs.scope.outputs.full_check == 'true'
+        if: needs.scope.result != 'success' || needs.scope.outputs.full_check != 'false'
         with:
           shared-key: "workspace-dev"
 
       - name: Run full workspace checks (Windows)
-        if: needs.scope.result != 'success' || needs.scope.outputs.full_check == 'true'
+        if: needs.scope.result != 'success' || needs.scope.outputs.full_check != 'false'
         run: mise run check
 
       # nextest의 test-support 피처 산출물과 일반 sticky-memo-app 의존성의 .rlib을 main 공유 캐시에 함께 저장합니다.
@@ -121,11 +123,11 @@ jobs:
       - name: Warm shared debug binary cache for Windows smoke
         if: >-
           github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          (needs.scope.result != 'success' || needs.scope.outputs.full_check == 'true')
+          (needs.scope.result != 'success' || needs.scope.outputs.full_check != 'false')
         run: cargo build --locked -p sticky-memo-app
 
       - name: Run docs-only checks
-        if: needs.scope.result == 'success' && needs.scope.outputs.full_check != 'true'
+        if: needs.scope.result == 'success' && needs.scope.outputs.full_check == 'false'
         run: mise run check-docs
 
   check-macos:
@@ -138,7 +140,7 @@ jobs:
     # https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-repositories#require-status-checks-to-pass-before-merging
     if: >-
       (success() || failure()) &&
-      (needs.scope.result != 'success' || needs.scope.outputs.full_check == 'true')
+      (needs.scope.result != 'success' || needs.scope.outputs.full_check != 'false')
     runs-on: macos-latest
 
     # 검사가 멈춰도 Windows와 같은 시간 안에 러너를 반환하도록 제한합니다.
