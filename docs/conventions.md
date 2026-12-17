@@ -117,14 +117,18 @@ React/TypeScript 경험자 기준으로 GPUI 핵심 개념을 대응하면 다�
 | GPUI 헤드리스 UI 통합 테스트 15건 | [`crates/app/src/ui_tests/`](../crates/app/src/ui_tests/) | `cargo nextest run` | 편집·자동 저장, 한글 조합 중 입력 보호, 이미지 첨부, 삭제·복원, 설정 변경 |
 | 화면 스타일 테스트 | `crates/app/src/theme.rs`, `crates/app/src/theme/*.rs` | `cargo nextest run` | WCAG 색상 대비, 팔레트, 마크다운 스타일 |
 | 편집·저장 상태 테스트 | `crates/app/src/sticky_view/save.rs` | `cargo nextest run` | 본문·좌표 저장 실패와 재시도, 닫기 및 위지윅·원문 전환 조건 |
-| 빌드·스모크 | 로컬 macOS `mise run dev` + CI `windows-latest`, `macos-latest` | `mise run check` | GPUI 컴파일, 린트, 라이선스, 양쪽 OS 타깃 회귀 검증 |
+| 빌드·스모크 | 로컬 macOS `mise run dev` + CI `windows-latest`, `macos-latest` | Windows `mise run check`, macOS `mise run check-rust` | GPUI 컴파일, 린트, 라이선스, 양쪽 OS 타깃 회귀 검증 |
 | Windows 실앱 스모크 | [`.github/workflows/windows-smoke.yml`](../.github/workflows/windows-smoke.yml) | `windows-latest`의 [`scripts/windows-smoke.ps1`](../scripts/windows-smoke.ps1) | 포터블 앱 기동·표시 창, SQLite WAL·환영 메모·필수 테이블, Light/Dark 스크린샷, 클립보드 이미지 붙여넣기 시도 |
 
 헤드리스 UI 통합 테스트는 GPUI `TestAppContext`로 스티키 창을 조작하고 별도 SQLite 연결로 저장 결과를 확인합니다. Windows CI에서는 Win32 실통합 테스트가 실제 창 핸들과 모니터 작업 영역을 사용합니다.
 
-[`ci.yml`](../.github/workflows/ci.yml)은 허용 목록에 있는 문서·스킬·템플릿만 변경한 PR에서 `taplo fmt --check`와 `typos`만 실행합니다. 그 외 모든 PR과 `main` 푸시, 수동 실행에서는 `mise run check`로 전체를 검사합니다.
+[`ci.yml`](../.github/workflows/ci.yml)의 `scope` 잡이 PR의 변경 범위를 판정합니다. 허용 목록에 있는 문서·스킬·템플릿만 변경한 PR에서는 `Check (macos-latest)`를 생략하고 `windows-latest`에서 `mise run check-docs`만 실행합니다.
 
-Windows App Smoke는 `crates/**`, 루트 `Cargo.toml`·`Cargo.lock`·`mise.toml`·`mise.lock` 또는 스모크 워크플로·스크립트를 변경하는 PR에서 실행합니다. `windows-smoke.yml`은 `ci.yml`의 `workspace-dev` Rust 캐시를 읽기 전용(`save-if: false`)으로 공유합니다. 필수 CI와 분리하며 수동으로도 실행할 수 있습니다. 앱이 검증 중 종료되거나 DB 검증에 실패하면 해당 실행은 실패합니다. Light와 Dark 모드에서 각각 검정 이외의 픽셀이 있는 PNG를 1개 이상 저장해야 합니다.
+그 외 PR과 `main` 푸시, 수동 실행, 범위 판정 실패 시에는 전체 검사를 수행합니다. `windows-latest`는 `mise run check`로 공통 검사(`taplo`·`rustfmt`·`typos`·[양쪽 타깃](../deny.toml)의 `cargo-deny`)를 한 번 실행한 뒤 Windows용 Rust 검사를 수행합니다. `macos-latest`는 `mise run check-rust`만 실행합니다.
+
+`main` 푸시 시 `windows-latest`는 일반 디버그 빌드도 실행해 `windows-smoke.yml`과 공유하는 `workspace-dev` 캐시에 일반 앱 의존성까지 저장합니다.
+
+Windows App Smoke는 `crates/**`, 루트 `Cargo.toml`·`Cargo.lock`·`mise.toml`·`mise.lock` 또는 스모크 워크플로·스크립트를 변경하는 PR에서 실행합니다. `windows-smoke.yml`은 공유 캐시를 읽기 전용(`save-if: false`)으로 사용합니다. 필수 CI와 분리하며 수동으로도 실행할 수 있습니다. 앱이 검증 중 종료되거나 DB 검증에 실패하면 해당 실행은 실패합니다. Light와 Dark 모드에서 각각 검정 이외의 픽셀이 있는 PNG를 1개 이상 저장해야 합니다.
 
 클립보드 붙여넣기는 새 첨부 파일이 생성되면 `verified`, 확인할 수 없으면 `skipped_non_interactive`와 사유를 `smoke-summary.json`에 기록합니다. 아티팩트 검토와 Windows 실기 확인은 [릴리스 체크리스트](../packaging/README.md#4-windows-릴리스-전-필수-체크리스트)를 따릅니다.
 
@@ -135,8 +139,11 @@ Windows App Smoke는 `crates/**`, 루트 `Cargo.toml`·`Cargo.lock`·`mise.toml`
 `mise run fix`는 워크스페이스 전체를 자동 수정하므로 사용자 변경이 섞여 있으면 실행하지 않고 이번 작업 파일만 정리합니다.
 
 ```sh
-mise run fix    # TOML·Rust 포맷 + Clippy 자동 수정
-mise run check  # taplo → rustfmt → typos → clippy --locked → cargo doc --locked → cargo test --locked --doc → cargo-deny → cargo-nextest --locked
-mise run test   # 단위·통합 테스트만 빠르게 실행(doctest 제외)
-mise run dev    # GPUI 데스크톱 앱 실행
+mise run fix           # TOML·Rust 포맷과 Clippy 경고를 자동 수정합니다.
+mise run check         # check-common과 check-rust를 순서대로 실행합니다.
+mise run check-common  # taplo, rustfmt, typos, cargo deny --locked check를 실행합니다.
+mise run check-rust    # 현재 OS에서 Clippy, rustdoc, doctest, nextest를 실행합니다.
+mise run check-docs    # taplo와 typos로 TOML 포맷과 철자만 검사합니다.
+mise run test          # doctest를 제외한 단위·통합 테스트를 실행합니다.
+mise run dev           # GPUI 데스크톱 앱을 실행합니다.
 ```

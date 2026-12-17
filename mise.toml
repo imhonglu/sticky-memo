@@ -27,18 +27,28 @@ run = [
   "cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged",
 ]
 
+[tasks.check]
+description = "포맷 → 철자 → 공급망·라이선스 → 린트·타입 → 문서·doctest → 테스트 전체 검증"
+run = [{ task = "check-common" }, { task = "check-rust" }]
+
+[tasks.check-docs]
+description = "TOML 포맷과 철자 빠른 검사"
+run = ["taplo fmt --check", "typos"]
+
+# Cargo.lock 갱신이 필요하면 공급망 검사에서도 실패하도록 cargo-deny의 전역 옵션을 check 앞에 지정합니다.
+# https://embarkstudios.github.io/cargo-deny/cli/index.html
+[tasks.check-common]
+description = "OS 공통 포맷·철자·공급망·라이선스 검사"
+run = ["taplo fmt --check", "cargo fmt --all -- --check", "typos", "cargo deny --locked check"]
+
 # 검사·문서·테스트 중 Cargo.lock 갱신이 필요하면 즉시 실패하도록 --locked를 사용합니다.
 # https://doc.rust-lang.org/cargo/commands/cargo-build.html#option-cargo-build---locked
-[tasks.check]
-description = "포맷 → 철자 → 린트·타입 → 문서·doctest → 공급망·라이선스 → 테스트 전체 검증"
+[tasks.check-rust]
+description = "OS별 Clippy·문서·doctest·테스트 검사"
 run = [
-  "taplo fmt --check",
-  "cargo fmt --all -- --check",
-  "typos",
   "cargo clippy --locked --workspace --all-targets -- -D warnings",
   { task = "doc" },
   { task = "doctest" },
-  "cargo deny check",
   "cargo nextest run --locked --workspace",
 ]
 
