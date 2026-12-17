@@ -23,6 +23,11 @@ concurrency:
   group: windows-smoke-${{ github.ref }}
   cancel-in-progress: true
 
+# Swatinem/rust-cache가 CARGO* 환경 변수를 캐시 키 해시에 포함하므로 ci.yml과 값을 맞춰 workspace-dev 공유 캐시 미스를 방지합니다.
+# https://github.com/Swatinem/rust-cache#cache-key
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   smoke:
     name: Windows App Smoke
