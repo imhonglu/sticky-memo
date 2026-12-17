@@ -19,7 +19,7 @@ flowchart TD
     App["sticky-memo-app<br/>(GPUI · gpui-kit 멀티 창 UI)"]
     Storage["sticky-memo-storage<br/>(SQLite WAL · FTS5 trigram · .md Export)"]
     Platform["sticky-memo-platform<br/>(Win32 FFI · Tray · Hotkey · macOS Dev)"]
-    Domain["sticky-memo-domain<br/>(Note · NoteColor · Checklist · Bounds)"]
+    Domain["sticky-memo-domain<br/>(Note · NoteColor · ChecklistStats · WindowBounds)"]
 
     App --> Storage
     App --> Platform
@@ -51,7 +51,7 @@ flowchart TD
 
 `CustomColorPreset`은 `ColorPresetId`(신규 발급 시 UUID v7), 이름, 24비트 sRGB 배경색, 표시 순서와 생성 시각을 보관합니다. 이름의 앞뒤 공백을 제거한 뒤 빈 이름, 제어 문자 포함, 32자 초과를 `ColorPresetError`로 구분합니다.
 
-`crates/app/src/theme.rs`와 하위 `theme/` 모듈(`palette`, `oklch`, `contrast`, `buttons`, `editor`)이 허브 창·스티키 창의 색상·타이포그래피·여백·반경 토큰, 다크 판정, 한국어 라벨, WCAG 대비 검증, 편집기·마크다운 스타일을 관리합니다.
+`crates/app/src/theme.rs`와 하위 `theme/` 모듈(`palette`, `oklch`, `contrast`, `buttons`, `editor`, `fonts`)이 허브 창·스티키 창의 색상·타이포그래피·여백·반경 토큰, 다크 판정, 한국어 라벨, WCAG 대비 검증, 편집기·마크다운 스타일을 관리합니다.
 
 ### 플랫폼 통합
 
@@ -77,7 +77,7 @@ flowchart TD
 | `hub_view.rs`, `hub_view/{toolbar,settings,card,feedback}.rs` | 허브 창(`NoteHubView`)에서 메모 목록의 타이틀바·검색·필터, 설정 팝오버, 메모 카드, 오류·실행 취소 배너와 빈 상태를 표시합니다. `settings.rs`는 `시작 시 자동 실행` 스위치와 단축키 요약을 담당합니다. |
 | `sticky_view.rs`, `sticky_view/{editor,persistence,save}.rs` | 스티키 창의 위지윅·원문 편집 전환과 저장·닫기 수명 주기를 조율하고 `EditorSaveState`로 저장과 닫기를 구분합니다. |
 | [sticky_view/wysiwyg.rs](../crates/app/src/sticky_view/wysiwyg.rs) | `WysiwygEditor`가 활성 블록에 입력기 하나를 재사용하고 나머지 블록은 서식을 적용해 표시합니다. 블록 이동과 체크박스 클릭을 처리합니다. |
-| [sticky_view/attachments.rs](../crates/app/src/sticky_view/attachments.rs) | `Paste` 액션을 가로채 클립보드에 텍스트와 이미지가 함께 있으면 텍스트 붙여넣기를 우선합니다. 이미지만 있으면 첨부 파일로 저장하고 반환된 URI를 마크다운 이미지 블록에 삽입합니다. 위지윅 모드에서는 검증된 로컬 첨부 경로의 이미지를 `img()`로 본문에 인라인으로 표시합니다. |
+| [sticky_view/attachments.rs](../crates/app/src/sticky_view/attachments.rs) | `Paste` 액션을 가로채 클립보드에 공백을 제외한 텍스트가 있으면 텍스트를 우선합니다. 그 외에는 첫 이미지가 지원 형식(PNG·JPEG·GIF·WebP·BMP·TIFF)이면 첨부 파일로 저장하고 반환된 URI를 마크다운 이미지 블록에 삽입합니다. 위지윅 모드에서는 검증된 로컬 첨부 경로의 이미지를 `img()`로 본문에 인라인으로 표시합니다. |
 | [sticky_view/format_bar.rs](../crates/app/src/sticky_view/format_bar.rs) | 하단 서식 바에서 인라인 서식과 원문 전환을 편집기에 연결하고 글꼴 선택과 크기 변경을 공유 `AppStore`에 전달합니다. |
 | `sticky_view/color_popover.rs` | 색상 선택 팝오버에서 내장색·프리셋 선택, 프리셋 추가·수정·삭제와 실시간 미리보기를 처리합니다. |
 | `sticky_view/{header,status}.rs` | 타이틀바와 삭제 확인 팝오버를 렌더링하고 상태바에 체크리스트 진행률과 저장·작업 오류를 표시합니다. |
@@ -104,7 +104,7 @@ GPUI·Windows UI 회귀 방지 규칙은 [에이전트 작업 지침](../AGENTS.
 
 `toggle_preview`는 한글 IME 조합 중이거나 변경된 본문을 저장하지 못하면 현재 모드를 유지합니다. 원문 모드로 전환할 때는 최신 본문으로 원문 입력기를 갱신하고, 위지윅으로 돌아올 때는 원문을 다시 파싱해 블록을 구성합니다. 두 모드 모두 서식 버튼과 단축키는 `apply_inline_format`을 통해 활성 입력기의 텍스트와 선택 범위를 갱신합니다.
 
-스티키 창은 메모 제목에 맞춰 OS 창 제목을 `<메모 제목> - Sticky Memo`로 갱신합니다. 저장할 때는 스티키 창이 변경된 본문과 좌표를 `PendingEdit`에 담아 `AppStore`로 전달합니다. 이 단방향 계약에서 편집 상태는 뷰가 소유하고, 저장에 성공한 항목만 대기 상태에서 해제합니다. 닫기는 편집 저장이 성공한 뒤 마지막 좌표와 닫힘 상태를 기록하는 별도 단계입니다.
+스티키 창은 메모 제목에 맞춰 OS 창 제목을 `<메모 제목> - Sticky Memo`로 갱신합니다. 저장할 때는 스티키 창이 변경된 본문과 좌표를 `PendingEdit`에 담아 `AppStore`로 전달합니다. 이 단방향 계약에서 편집 상태는 뷰가 소유하고, 저장에 성공한 항목만 대기 상태에서 해제합니다. 내용이 있는 메모의 창 닫기는 편집 저장이 성공한 뒤 마지막 좌표와 닫힘 상태를 기록하는 별도 단계입니다.
 
 GPUI는 하나의 프로세스 안에서 여러 OS 창을 띄우고 단일 공유 `Entity<AppStore>`를 구독(`cx.observe`)할 수 있습니다.
 
@@ -118,7 +118,7 @@ sequenceDiagram
 
     Sticky->>Store: PendingEdit 전달 (본문 300ms · 좌표 250ms 디바운스)
     Store->>DB: NoteRepository::update(id, patch, now)
-    Store-->>Hub: cx.notify() (목록 미리보기·정렬 갱신)
+    Store-->>Hub: cx.notify() (카드 본문 요약·정렬 갱신)
     Store-->>Sticky: cx.notify() (열린 창 상태 일관성 유지)
 
     Store->>Bridge: poll_platform_events (120ms 타이머)
@@ -128,10 +128,11 @@ sequenceDiagram
 ```
 
 - **단일 진실 공급원(Single Source of Truth)**: SQLite DB가 영구 저장 정본이고, 런타임 메모리 캐시와 열린 창 레지스트리는 `Entity<AppStore>`가 단독 소유합니다.
-- **자동 저장**: 스티키 창은 본문 변경을 300ms, 창 이동·크기 변경을 250ms 디바운스 후 저장합니다. 편집 모드를 전환할 때는 변경된 본문만 즉시 저장합니다. 체크박스를 클릭해 완료 상태를 바꿀 때도 본문을 즉시 저장합니다. 색상 변경은 즉시 저장합니다.
+- **자동 저장**: 스티키 창은 본문 변경을 300ms, 창 이동·크기 변경을 250ms 디바운스 후 저장합니다. 편집 모드를 전환할 때는 변경된 본문만 즉시 저장합니다. 체크박스 토글과 이미지 삽입·삭제 시에도 본문을 즉시 저장합니다. 이미지 카드를 삭제할 때는 저장에 성공하고 저장된 본문이 현재 본문과 일치하며 해당 URI 참조가 남아 있지 않을 때만 첨부 파일을 삭제합니다. 색상 변경은 즉시 저장합니다.
 - **상단 고정** 설정은 요청과 일치하는 상태를 확인한 뒤에만 변경값을 DB에 저장합니다. 불일치하면 확인한 실제 값을 표시합니다. 적용·복원·롤백 결과가 `EffectivePinState::Unverified`이면 마지막 확인값은 화면에만 사용하고, 다음 요청이 표시값과 같아도 OS에 다시 적용하고 검증합니다.
-- 스티키 창에서 **삭제**를 누르면 확인 팝오버를 엽니다. 삭제를 확인하거나 창을 닫을 때는 대기 중인 편집 내용을 먼저 저장합니다. 저장에 실패하면 요청한 작업을 중단하고 창과 편집 내용을 유지합니다.
-- 삭제 직후 메모 목록에서 **실행 취소**를 누르면 `AppStore::restore_last_deleted`가 마지막으로 삭제한 메모의 ID로 `NoteCatalog::restore`를 호출합니다. 복원에 성공하면 실행 취소 대상을 지우고 스티키 창을 다시 엽니다. 배너의 `닫기`를 누르면 복원 없이 실행 취소 대상을 지웁니다.
+- **삭제**를 누르면 스티키 창에서는 내용이 있는 메모에만 확인 팝오버를 엽니다. 삭제를 진행할 때는 열린 편집기의 대기 중인 변경을 먼저 저장합니다. 저장에 실패하면 삭제를 중단하고 창과 편집 내용을 유지합니다. 내용이 있는 메모는 휴지통으로 보냅니다.
+- **빈 메모**(`body.trim().is_empty()`)는 확인 팝오버 없이 즉시 영구 삭제합니다. 빈 메모의 스티키 창을 닫을 때도 본문을 저장하지 않고 영구 삭제합니다. 영구 삭제한 메모는 실행 취소 대상(`last_deleted`)에 추가하지 않으며 기존에 다른 메모가 대상이면 그대로 유지합니다.
+- 휴지통으로 이동한 직후 메모 목록에서 **실행 취소**를 누르면 `AppStore::restore_last_deleted`가 마지막으로 휴지통에 보낸 메모의 ID로 `NoteCatalog::restore`를 호출합니다. 복원에 성공하면 실행 취소 대상을 지우고 스티키 창을 다시 엽니다. 배너의 `닫기`를 누르면 복원 없이 실행 취소 대상을 지웁니다.
 - **대화형 앱 종료**: 트레이의 `PlatformEvent::Quit`과 macOS의 `Cmd+Q`·앱 메뉴 종료 액션(`QuitApp`)은 모두 `AppStore::request_quit`으로 연결합니다. `flush_all_interactive`는 열린 스티키 창마다 저장을 시도합니다. 실패한 메모가 있으면 개수와 ID를 기록하고 해당 창 하나를 활성화한 뒤 종료를 중단합니다. 모든 저장이 성공한 경우에만 `cx.quit()`을 호출합니다.
 - **OS·GPUI 앱 종료**: 종료를 취소할 수 없는 `on_app_quit` 단계에서는 `AppStore::flush_all_for_quit`이 각 창의 기준 본문, 편집한 본문과 좌표를 확보한 뒤 저장을 시도합니다. 창을 활성화하지 않고 실패한 항목만 모아 DB와 같은 디렉터리의 `unsaved-recovery.json`에 원자적으로 백업합니다. 종료 콜백이 실행되지 않는 프로세스 강제 종료나 전원 차단에는 이 백업이 동작하지 않습니다.
 - **시작 시 자동 복구**: DB를 연 직후 `AppStore`가 목록을 읽기 전에 `apply_unsaved_recovery`를 호출합니다. 원본에 적용한 수, 별도 복구본 수와 손상 파일 격리 여부를 경고로 기록합니다. 복구에 실패하면 오류를 기록하고 앱 시작을 계속합니다.
@@ -146,7 +147,9 @@ sequenceDiagram
 
 `recovery.rs`의 복구 계약에 따라 `save_unsaved_recovery`는 메모 ID별로 변경 사항을 필드 단위로 병합합니다. 새 항목에 없는 필드는 기존 미복구 값을 유지합니다. 임시 파일을 동기화한 뒤 `unsaved-recovery.json`을 원자적으로 교체합니다.
 
-`apply_unsaved_recovery`는 기준 본문이 일치하거나 창 위치·크기만 바뀐 경우 활성 메모에 변경을 적용하고 닫힌 스티키 창을 다시 엽니다. 본문이 충돌하면 원본을 유지하고 편집 내용을 복구본에 저장합니다. 원본이 삭제되었거나 누락된 경우에는 비어 있지 않은 본문만 보존합니다. 같은 변경에는 동일한 복구본 ID를 사용해 재시도 시 중복 생성을 방지합니다. 복구 실패 후 남은 항목을 다시 기록하는 데도 실패하면 복구 오류와 재기록 오류를 모두 보존합니다. 처리가 끝난 파일은 삭제하고 손상되었거나 지원하지 않는 버전의 파일은 격리합니다.
+`apply_unsaved_recovery`는 기준 본문이 일치하거나 창 위치·크기만 바뀐 경우 활성 메모에 변경을 적용하고 닫힌 스티키 창을 다시 엽니다. 본문이 충돌하면 원본을 유지하고 편집 내용을 복구본에 저장합니다. 복구본에는 새 메모 ID를 부여합니다. 원본 첨부 디렉터리를 복사하지 않으므로 복구본에서 이미지가 표시되지 않을 수 있습니다.
+
+원본이 삭제되었거나 누락된 경우 `recovery.rs`는 `!body.is_empty()`로 보존할 본문을 판정합니다. 일반 삭제 시의 `body.trim().is_empty()`와 달리 공백만 있는 본문도 보존합니다. 같은 변경에는 동일한 복구본 ID를 사용해 재시도 시 중복 생성을 방지합니다. 복구 실패 후 남은 항목을 다시 기록하는 데도 실패하면 복구 오류와 재기록 오류를 모두 보존합니다. 처리가 끝난 파일은 삭제하고 손상되었거나 지원하지 않는 버전의 파일은 격리합니다.
 
 ### 메모별 이미지 첨부 파일
 
@@ -155,7 +158,7 @@ sequenceDiagram
 - `save_note_attachment`는 빈 데이터와 20 MiB를 초과하는 이미지를 거부합니다. 헤더의 매직 바이트로 PNG·JPEG·GIF·WebP·BMP·TIFF를 판별하고, 선언한 형식과 다르면 실제 헤더에 맞춰 확장자를 정합니다. 형식을 판별할 수 없으면 저장을 거부합니다.
 - 같은 디렉터리에 임시 파일을 쓰고 동기화한 뒤 이름을 변경해 `<data_dir>/attachments/<note_id>/<uuid>.<ext>`에 원자적으로 저장합니다.
 - `resolve_note_attachment_path`는 `sticky-attachment://` 뒤에 최대 128바이트의 단일 파일명만 허용합니다. 확장자 앞에는 ASCII 영숫자와 `-`·`_`만 허용하고 확장자는 `png`·`jpg`·`jpeg`·`gif`·`webp`·`bmp`·`tiff`로 제한합니다. 파일 존재 여부와 심볼릭 링크는 확인하지 않습니다.
-- `delete_note_attachment`는 파일을 삭제한 뒤 메모별 디렉터리가 비면 제거를 시도합니다. `purge_note_attachments`는 해당 메모의 첨부 디렉터리와 파일을 모두 삭제하며 디렉터리가 이미 없어도 성공합니다. 메모를 영구 삭제할 때 이 함수를 호출해 남은 첨부 디렉터리를 함께 정리합니다.
+- `delete_note_attachment`는 파일을 삭제한 뒤 메모별 디렉터리가 비면 제거를 시도합니다. `purge_note_attachments`는 해당 메모의 첨부 디렉터리와 파일을 모두 삭제하며 디렉터리가 이미 없어도 성공합니다. 앱은 메모의 DB 영구 삭제에 성공한 뒤 이 함수로 첨부 정리를 시도합니다. 정리에 실패하면 경고만 기록하고 DB 삭제 결과를 유지합니다.
 
 ### 연결과 마이그레이션
 
@@ -278,6 +281,6 @@ CREATE INDEX IF NOT EXISTS idx_color_presets_order
 
 ## 6. 알려진 제약 및 후속 과제
 
-- 메모 목록에서 삭제 직후 **실행 취소**를 지원합니다. 전체 휴지통 목록과 영구 삭제 UI, `.md` 내보내기 UI는 후속 과제입니다.
+- 메모 목록에서 휴지통으로 이동한 직후 **실행 취소**를 지원합니다. 휴지통 목록 및 휴지통 메모의 수동 영구 삭제 UI, `.md` 내보내기 UI는 후속 과제입니다.
 - **Windows 실기 검증**: CI와 별도로 Windows에서 `HWND_TOPMOST`, `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `EnumDisplayMonitors`, Named Mutex 동작을 검증합니다. UI 검증은 [PR 템플릿의 Windows 실기 확인 항목](../.github/pull_request_template.md#windows-실기-확인)을 따릅니다.
 - **Windows 배포** 정책에 따라 공개 저장소에 `v*` 태그를 푸시하면 [릴리스 워크플로](../.github/workflows/release.yml)가 [앱 아이콘](../packaging/icons/app.ico)을 내장한 실행 파일과 [라이선스 및 제3자 고지](../README.md#라이선스)를 포터블 ZIP에 포함합니다. GitHub Artifact Attestations로 ZIP의 빌드 출처 증명을 생성하고 GitHub Release에 ZIP과 `SHA256SUMS.txt`를 게시합니다. 후속 과제는 [설치형 인스톨러(`.msi` 또는 NSIS `.exe`)](../packaging/README.md#3-설치형-인스톨러-msi--nsis-exe-후속-단계-확장-지점)와 [공개 배포용 코드 서명](../packaging/README.md#windows-코드-서명-및-smartscreen-정책)입니다.

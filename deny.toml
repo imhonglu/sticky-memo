@@ -1,4 +1,4 @@
-# cargo-deny v2로 공급망·라이선스·보안 권고를 검사합니다.
+# cargo-deny로 공급망·라이선스·보안 권고를 검사합니다.
 # 참고: https://embarkstudios.github.io/cargo-deny/
 
 [graph]

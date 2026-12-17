@@ -379,13 +379,13 @@ impl AppStore {
                 .inspect(|outcome| match outcome {
                     TopmostApplyOutcome::Applied(_) => {}
                     TopmostApplyOutcome::Mismatch { actual, .. } => {
-                        tracing::warn!(%id, requested, actual, "창 고정 상태 불일치");
+                        tracing::warn!(%id, requested, actual, "상단 고정 상태 불일치");
                     }
                     TopmostApplyOutcome::Unverified { reason } => {
-                        tracing::warn!(%id, requested, %reason, "창 고정 상태 확인 실패");
+                        tracing::warn!(%id, requested, %reason, "상단 고정 상태 확인 실패");
                     }
                 })
-                .map_err(|error| tracing::error!(%error, %id, requested, "창 고정 적용 실패"))
+                .map_err(|error| tracing::error!(%error, %id, requested, "상단 고정 적용 실패"))
         });
         cx.notify();
         result
@@ -399,7 +399,7 @@ impl AppStore {
     ) -> Result<bool, &'static str> {
         let kind = StoreErrorKind::Pin(id);
         let Some(current) = self.windows.effective_pin_state(id) else {
-            return Err(self.set_error(kind, id, "상단 고정할 메모 창을 찾지 못했습니다."));
+            return Err(self.set_error(kind, id, "상단 고정할 스티키 창을 찾지 못했습니다."));
         };
         let Some(note) = self.note(id) else {
             return Err(self.set_error(
@@ -416,7 +416,7 @@ impl AppStore {
             };
             self.catalog
                 .update(id, &patch)
-                .inspect_err(|error| tracing::error!(%error, %id, "창 고정 저장 실패"))
+                .inspect_err(|error| tracing::error!(%error, %id, "상단 고정 저장 실패"))
                 .is_ok()
         });
         self.windows.set_effective_pin_state(id, outcome.effective);

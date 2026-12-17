@@ -6,8 +6,8 @@ body:
     attributes:
       value: |
         > [!WARNING]
-        > **실제 메모 DB(`sticky-memo.sqlite`), 복구 파일(`unsaved-recovery.json`), 개인 메모 내용이 담긴 화면 캡처는 첨부하지 마세요.**
-        > 이슈는 공개됩니다. 재현 예시에는 가상의 메모를 사용해 주세요.
+        > **메모 DB(`*.sqlite`), 복구 파일(`unsaved-recovery.json`), 실제 첨부 이미지(`attachments/`), 개인정보나 메모 내용이 담긴 화면 캡처는 공유하지 않습니다.**
+        > 이슈는 공개됩니다. 재현 예시에는 가상의 메모를 사용합니다.
   - type: input
     id: os
     attributes:
@@ -19,14 +19,14 @@ body:
     id: version
     attributes:
       label: 앱 버전 및 배포 방식
-      description: 포터블 ZIP은 릴리스 태그를, 소스 빌드는 커밋 해시를 배포 방식과 함께 적어 주세요.
+      description: 포터블 ZIP은 릴리스 태그를, 소스 빌드는 커밋 해시를 배포 방식과 함께 적습니다.
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
       label: 재현 절차
-      description: 문제가 발생할 때까지 수행한 작업을 순서대로 적어 주세요.
+      description: 문제가 발생할 때까지 수행한 작업을 순서대로 적습니다.
     validations:
       required: true
   - type: textarea
@@ -45,4 +45,4 @@ body:
     id: context
     attributes:
       label: 추가 정보
-      description: DPI 배율, 다중 모니터 구성, 한글 IME 사용 여부 등 관련 정보를 적어 주세요.
+      description: DPI 배율, 다중 모니터 구성, 한글 IME 사용 여부 등 관련 정보를 적습니다.

@@ -9,7 +9,7 @@
 취약점은 공개 이슈에 게시하지 않습니다. GitHub 저장소의 **Security** 탭에서 **Report a vulnerability**를 선택해 **Private Vulnerability Reporting**으로 제보합니다.
 
 앱 버전이나 커밋, 운영체제, 가상 메모로 재현하는 단계와 예상되는 영향 등 필요한 최소한의 정보만 전달합니다.
-실제 메모 DB(`sticky-memo.sqlite`), 복구 파일(`unsaved-recovery.json`), 개인정보가 담긴 화면 캡처는 첨부하지 않습니다.
+실제 메모 DB(`*.sqlite`), 복구 파일(`unsaved-recovery.json`), 로컬 첨부 이미지 폴더(`attachments/`)와 그 안의 파일, 개인정보가 담긴 화면 캡처는 공유하지 않습니다.
 
 ## 대응 절차
 

@@ -1,4 +1,4 @@
-//! 메모의 종이 색상에 맞춰 편집기와 마크다운 미리보기 스타일을 구성합니다.
+//! 메모의 종이 색상에 맞춰 편집기와 마크다운 블록 표시 스타일을 구성합니다.
 
 use gpui_kit::{
     FontWeight, HighlightStyle, Hsla, StyleRefinement, Styled as _,
@@ -75,7 +75,7 @@ fn markdown_heading(
         .pb(px(bottom))
 }
 
-/// 메모 테마에 맞춰 마크다운 미리보기 스타일을 구성합니다.
+/// 메모 테마에 맞춰 마크다운 블록 표시 스타일을 구성합니다.
 pub(crate) fn sticky_markdown_style(
     theme: &StickyThemeColors,
     body_size: BodyFontSize,

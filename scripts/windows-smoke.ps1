@@ -248,7 +248,7 @@ function Save-ThemeImages($Theme) {
 }
 
 function Test-ClipboardPaste {
-    $sticky = $summary.windows.dark | Where-Object Title -Like '* - Sticky Memo' | Select-Object -First 1
+    $sticky = [SmokeDesktop]::VisibleWindows($app.Id) | Where-Object Title -Like '* - Sticky Memo' | Select-Object -First 1
     if (!$sticky) { throw '붙여넣을 스티키 창을 찾지 못했습니다.' }
     $attachments = Join-Path $stage 'data/attachments'
     $existing = @(Get-ChildItem -LiteralPath $attachments -File -Recurse -ErrorAction SilentlyContinue)
@@ -264,13 +264,16 @@ function Test-ClipboardPaste {
         }
         [Windows.Forms.Clipboard]::SetImage($pattern)
         if (![SmokeDesktop]::IsClipboardFormatAvailable([SmokeDesktop]::CF_DIB)) {
-            throw '클립보드에서 CF_DIB를 읽을 수 없습니다.'
+            return @{ status = 'skipped_non_interactive'; reason = '클립보드에서 CF_DIB를 읽을 수 없습니다.' }
         }
         $handle = [IntPtr]$sticky.Handle
         [void][SmokeDesktop]::SetForegroundWindow($handle)
         Start-Sleep -Milliseconds 150
         if ([SmokeDesktop]::GetForegroundWindow() -ne $handle) {
-            throw '스티키 창에 포커스를 설정하지 못해 키 입력을 생략했습니다.'
+            if ($sticky.Handle -notin [SmokeDesktop]::VisibleWindows($app.Id).Handle) {
+                throw '붙여넣을 스티키 창이 사라졌습니다.'
+            }
+            return @{ status = 'skipped_non_interactive'; reason = '스티키 창에 포커스를 설정하지 못해 키 입력을 생략했습니다.' }
         }
         [Windows.Forms.SendKeys]::SendWait("^v")
         $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -359,8 +362,8 @@ try {
     try {
         $summary.clipboardPaste = Test-ClipboardPaste
     } catch {
-        Assert-AppRunning
-        $summary.clipboardPaste = @{ status = 'skipped_non_interactive'; reason = $_.Exception.Message }
+        $summary.clipboardPaste = @{ status = 'failed'; reason = $_.Exception.Message }
+        throw
     }
     Assert-AppRunning
 } catch {
