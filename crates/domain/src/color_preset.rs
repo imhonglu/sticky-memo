@@ -87,10 +87,7 @@ impl NoteColor {
 
     /// 저장과 직렬화에 공통으로 사용하는 색상 문자열을 반환합니다.
     pub fn to_storage_string(self) -> String {
-        match self {
-            Self::BuiltIn(color) => color.as_str().to_owned(),
-            Self::Custom(id) => format!("{CUSTOM_PREFIX}{id}"),
-        }
+        self.to_string()
     }
 }
 
@@ -267,7 +264,7 @@ impl CustomColorPreset {
     /// 앞뒤 공백과 선택적 `#`을 제외한 값이 ASCII 16진수 여섯 자리이면 배경색으로 변환합니다.
     pub fn parse_rgb_hex(raw: &str) -> Option<u32> {
         let trimmed = raw.trim();
-        let digits = trimmed.strip_prefix('#').unwrap_or(trimmed);
+        let digits = trimmed.trim_prefix('#');
         if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return None;
         }

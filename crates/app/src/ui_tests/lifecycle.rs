@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 use time::OffsetDateTime;
 
-use sticky_memo_domain::{BodyFontSize, NoteColor, NoteId, StickyColor};
+use sticky_memo_domain::{BodyFontSize, MarkdownBlock, NoteColor, NoteId, StickyColor};
 use sticky_memo_storage::{
     ColorPresetRepository as _, NoteRepository as _, RecoveryReport, SettingsRepository as _,
     apply_unsaved_recovery,
@@ -67,6 +67,44 @@ impl Fixture {
         self.input(cx).read_with(cx, |input, _| {
             assert_eq!(input.value().as_ref(), expected);
         });
+    }
+
+    fn delete_second_note(&self, cx: &mut TestAppContext) -> NoteId {
+        let (previous, other) = self.open_second_note(cx);
+        other
+            .update(cx, |_, window, cx| window.input("보관", cx))
+            .unwrap();
+        self.store
+            .update(cx, |store, cx| store.soft_delete_note(previous, cx));
+        cx.run_until_parked();
+        self.store.read_with(cx, |store, _| {
+            assert_eq!(store.last_deleted(), Some(previous));
+        });
+        previous
+    }
+
+    fn delete_and_assert_purged(&self, cx: &mut TestAppContext, previous: NoteId) {
+        self.interact(cx, |window, cx| window.click("delete", cx));
+        self.assert_removed(cx, Some(previous));
+        assert_eq!(self.db.get(self.id).unwrap(), None);
+        assert!(self.db.get(previous).unwrap().unwrap().can_restore());
+    }
+
+    async fn confirm_and_assert_soft_deleted(&self, cx: &mut TestAppContext, expected: &str) {
+        self.interact(cx, |window, cx| window.click("delete", cx));
+        cx.wait_for(self.window, Duration::from_secs(1), |window, _| {
+            window
+                .try_find("confirm-delete")
+                .is_some_and(|el| el.visible())
+        })
+        .await;
+        assert!(self.db.get(self.id).unwrap().unwrap().can_edit());
+        self.interact(cx, |window, cx| window.click("confirm-delete", cx));
+        self.assert_removed(cx, Some(self.id));
+        let deleted = self.db.get(self.id).unwrap().unwrap();
+        assert_eq!(deleted.body, expected);
+        assert!(deleted.can_restore());
+        assert!(!deleted.is_open);
     }
 
     fn assert_removed(&self, cx: &TestAppContext, undo: Option<NoteId>) {
@@ -201,39 +239,44 @@ fn failed_auto_start_toggle_preserves_state_and_reports_error(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn deleting_empty_note_immediately_preserves_previous_undo(cx: &mut TestAppContext) {
     let app = Fixture::open("", cx);
-    let (previous, other) = app.open_second_note(cx);
-    other
-        .update(cx, |_, window, cx| window.input("보관", cx))
-        .unwrap();
-    app.store
-        .update(cx, |store, cx| store.soft_delete_note(previous, cx));
-    cx.run_until_parked();
-    app.store.read_with(cx, |store, _| {
-        assert_eq!(store.last_deleted(), Some(previous));
+    let previous = app.delete_second_note(cx);
+    app.delete_and_assert_purged(cx, previous);
+}
+
+#[gpui_kit::test]
+async fn deleting_new_wysiwyg_text_before_autosave_requires_confirmation(cx: &mut TestAppContext) {
+    let app = Fixture::open("", cx);
+    app.interact(cx, |window, cx| window.input("새 본문", cx));
+    assert!(matches!(
+        app.blocks(cx).as_slice(),
+        [MarkdownBlock::Paragraph { text }] if text == "새 본문"
+    ));
+    app.assert_saved(cx, "");
+
+    app.confirm_and_assert_soft_deleted(cx, "새 본문").await;
+}
+
+#[gpui_kit::test]
+fn deleting_cleared_wysiwyg_text_before_autosave_preserves_undo(cx: &mut TestAppContext) {
+    let app = Fixture::open("기존 본문", cx);
+    let previous = app.delete_second_note(cx);
+    let input = app.input(cx);
+    app.interact(cx, |window, cx| {
+        input.update(cx, |input, cx| input.replace_all("   ", window, cx));
     });
-    app.interact(cx, |window, cx| window.click("delete", cx));
-    app.assert_removed(cx, Some(previous));
-    assert_eq!(app.db.get(app.id).unwrap(), None);
-    assert!(app.db.get(previous).unwrap().unwrap().can_restore());
+    assert!(matches!(
+        app.blocks(cx).as_slice(),
+        [MarkdownBlock::Paragraph { text }] if text == "   "
+    ));
+    app.assert_saved(cx, "기존 본문");
+
+    app.delete_and_assert_purged(cx, previous);
 }
 
 #[gpui_kit::test]
 async fn confirmed_deletion_closes_and_undo_reopens_note(cx: &mut TestAppContext) {
     let mut app = Fixture::open("복원할 본문", cx);
-    app.interact(cx, |window, cx| window.click("delete", cx));
-    cx.wait_for(app.window, Duration::from_secs(1), |window, _| {
-        window
-            .try_find("confirm-delete")
-            .is_some_and(|el| el.visible())
-    })
-    .await;
-    assert!(app.db.get(app.id).unwrap().unwrap().can_edit());
-    app.interact(cx, |window, cx| window.click("confirm-delete", cx));
-    app.assert_removed(cx, Some(app.id));
-    let deleted = app.db.get(app.id).unwrap().unwrap();
-    assert!(deleted.can_restore());
-    assert!(!deleted.is_open);
-
+    app.confirm_and_assert_soft_deleted(cx, "복원할 본문").await;
     app.restore_and_assert_reopened(cx, "복원할 본문");
 }
 

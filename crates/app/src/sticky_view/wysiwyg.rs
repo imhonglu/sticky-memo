@@ -229,22 +229,18 @@ impl WysiwygEditor {
                 ) {
                     editor.activate(next, cursor, window, cx);
                 }
-                this.blocks_changed(window, cx);
+                this.blocks_changed(cx);
             },
         );
         // GPUI의 조합 중간 입력과 조합 취소는 Change 없이 notify만 발생할 수 있습니다.
         let mut was_composing = false;
-        let composition = cx.observe_in(
-            &editor.block_input,
-            window,
-            move |this, input, window, cx| {
-                let composing = input.read(cx).is_composing();
-                let previous = std::mem::replace(&mut was_composing, composing);
-                if !this.raw_mode && !this.wysiwyg.syncing && (composing || previous) {
-                    this.sync_block_text(window, cx);
-                }
-            },
-        );
+        let composition = cx.observe_in(&editor.block_input, window, move |this, input, _, cx| {
+            let composing = input.read(cx).is_composing();
+            let previous = std::mem::replace(&mut was_composing, composing);
+            if !this.raw_mode && !this.wysiwyg.syncing && (composing || previous) {
+                this.sync_block_text(cx);
+            }
+        });
         (editor, [edits, composition])
     }
 
@@ -316,22 +312,16 @@ impl WysiwygEditor {
 }
 
 impl StickyNoteView {
-    pub(super) fn blocks_changed(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    pub(super) fn blocks_changed(&mut self, cx: &mut Context<'_, Self>) {
         self.wysiwyg.edited = true;
         self.wysiwyg.task_block = None;
         if matches!(self.action_error, Some(ActionError::Task(_))) {
             self.action_error = None;
         }
-        // 삭제 확인 버튼이 읽는 원문 입력기는 빈 상태가 바뀔 때만 갱신합니다.
-        let body = self.current_body(cx);
-        if body.trim().is_empty() != self.editor.read(cx).value().trim().is_empty() {
-            self.editor
-                .update(cx, |input, cx| input.set_value(body, window, cx));
-        }
         self.schedule_body_save(cx);
     }
 
-    pub(super) fn sync_block_text(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    pub(super) fn sync_block_text(&mut self, cx: &mut Context<'_, Self>) {
         let editor = &mut self.wysiwyg;
         let value = editor.block_input.read(cx).text().to_string();
         let block = &mut editor.blocks[editor.active_block];
@@ -339,7 +329,7 @@ impl StickyNoteView {
             return;
         }
         set_text(block, value);
-        self.blocks_changed(window, cx);
+        self.blocks_changed(cx);
     }
 
     fn block_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -372,7 +362,7 @@ impl StickyNoteView {
         ) {
             editor.activate(index, cursor, window, cx);
             if key == "backspace" {
-                self.blocks_changed(window, cx);
+                self.blocks_changed(cx);
             }
             cx.stop_propagation();
             cx.notify();
@@ -400,13 +390,13 @@ impl StickyNoteView {
         let last = editor.blocks.len() - 1;
         editor.activate(last, input_text(&editor.blocks[last]).len(), window, cx);
         if append {
-            self.blocks_changed(window, cx);
+            self.blocks_changed(cx);
         }
         cx.notify();
     }
 
-    fn save_checkbox(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.blocks_changed(window, cx);
+    fn save_checkbox(&mut self, cx: &mut Context<'_, Self>) {
+        self.blocks_changed(cx);
         self.body_task = None;
         self.flush(SaveScope::Body, cx);
     }
@@ -430,7 +420,7 @@ impl StickyNoteView {
                 if self.wysiwyg.active_block == index {
                     self.wysiwyg.activate(index, 0, window, cx);
                 }
-                self.save_checkbox(window, cx);
+                self.save_checkbox(cx);
             }
             Err(error) => {
                 self.action_error = Some(ActionError::Task(event.clone()));
@@ -507,13 +497,13 @@ impl StickyNoteView {
                                 },
                             ))
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if let Some(MarkdownBlock::Checklist { checked, .. }) =
                             this.wysiwyg.blocks.get_mut(index)
                         {
                             *checked = !*checked;
-                            this.save_checkbox(window, cx);
+                            this.save_checkbox(cx);
                         }
                     })),
             )

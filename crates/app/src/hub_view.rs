@@ -5,7 +5,7 @@ mod feedback;
 mod settings;
 mod toolbar;
 
-use std::{fmt, time::Duration};
+use std::{cell::OnceCell, fmt, rc::Rc, time::Duration};
 
 use gpui_kit::component::{
     ActiveTheme as _,
@@ -43,7 +43,7 @@ pub(crate) struct NoteHubView {
     store: Entity<AppStore>,
     focus: FocusHandle,
     search_input: Entity<InputState>,
-    font_catalog: FontCatalog,
+    font_catalog: Rc<OnceCell<FontCatalog>>,
     font_search: Entity<InputState>,
     pinned_only: bool,
     _subscriptions: Vec<Subscription>,
@@ -80,7 +80,6 @@ impl NoteHubView {
                     .update(cx, |store, cx| store.set_search(value, cx));
             }
         });
-        let font_catalog = FontCatalog::from_system_fonts(cx.text_system().all_font_names());
         let font_search = cx.new(|cx| {
             InputState::new(window, cx)
                 .clean_on_escape()
@@ -109,7 +108,7 @@ impl NoteHubView {
             focus,
             store,
             search_input,
-            font_catalog,
+            font_catalog: Rc::new(OnceCell::new()),
             font_search,
             pinned_only: false,
             _subscriptions: vec![search, font_changes, changes, appearance],

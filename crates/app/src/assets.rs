@@ -7,7 +7,7 @@ use gpui_kit::{
 
 icon_assets!(
     ExtraIcons,
-    [Pin, PinOff, Pencil, Trash, ListChecks, LayoutList]
+    [Pin, PinOff, Pencil, Trash, ListChecks, LayoutList, ImageOff]
 );
 
 /// 앱 전용 아이콘과 GPUI 기본 에셋을 함께 제공합니다.
@@ -44,6 +44,7 @@ mod tests {
             IconName::Trash,
             IconName::ListChecks,
             IconName::LayoutList,
+            IconName::ImageOff,
             IconName::Settings,
             IconName::Plus,
             IconName::Search,

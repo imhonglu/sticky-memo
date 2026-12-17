@@ -9,10 +9,27 @@ use gpui_kit::{
     px,
 };
 
-use sticky_memo_domain::{InlineFormat, serialize_blocks, toggle_inline_format};
+use sticky_memo_domain::{InlineFormat, MarkdownBlock, serialize_blocks, toggle_inline_format};
 
 use super::{StickyNoteView, save::preview_target, status::ActionError};
 use crate::theme::layout;
+
+fn blocks_are_empty(blocks: &[MarkdownBlock]) -> bool {
+    blocks.iter().all(|block| match block {
+        MarkdownBlock::Paragraph { text } | MarkdownBlock::Raw { markdown: text } => {
+            text.trim().is_empty()
+        }
+        // 내용이 없어도 마크다운 기호가 남습니다.
+        MarkdownBlock::Heading { .. }
+        | MarkdownBlock::Checklist { .. }
+        | MarkdownBlock::BulletList { .. }
+        | MarkdownBlock::OrderedList { .. }
+        | MarkdownBlock::Blockquote { .. }
+        | MarkdownBlock::CodeBlock { .. }
+        | MarkdownBlock::Divider
+        | MarkdownBlock::Image { .. } => false,
+    })
+}
 
 /// 두 편집기에서 동일한 네이티브 메뉴와 클립보드 동작을 제공합니다.
 pub(super) fn textarea(window: &mut Window, cx: &mut Context<'_, TextareaState>) -> TextareaState {
@@ -64,7 +81,25 @@ impl StickyNoteView {
         }
     }
 
-    fn active_input(&self) -> &Entity<TextareaState> {
+    pub(super) fn is_body_empty(&self, cx: &App) -> bool {
+        if self.raw_mode || !self.wysiwyg.edited {
+            let text = self.editor.read(cx).text();
+            // ropey의 chunks()는 여러 청크를 순회할 때 커서 스택을 할당할 수 있다.
+            let mut offset = 0;
+            while offset < text.len() {
+                let (chunk, start) = text.chunk(offset);
+                if !chunk.trim().is_empty() {
+                    return false;
+                }
+                offset = start + chunk.len();
+            }
+            true
+        } else {
+            blocks_are_empty(&self.wysiwyg.blocks)
+        }
+    }
+
+    pub(super) fn active_input(&self) -> &Entity<TextareaState> {
         if self.raw_mode {
             &self.editor
         } else {
@@ -122,8 +157,65 @@ impl StickyNoteView {
         // 새 문단 접두어로 해석하지 않도록 직접 반영하고 지연된 Change를 건너뜁니다.
         if !self.raw_mode {
             self.wysiwyg.syncing = true;
-            self.sync_block_text(window, cx);
+            self.sync_block_text(cx);
             cx.defer_in(window, |this, _, _| this.wysiwyg.syncing = false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn block_emptiness_matches_trimmed_markdown() {
+        let paragraph = |text: &str| MarkdownBlock::Paragraph { text: text.into() };
+        for blocks in [
+            vec![],
+            vec![paragraph("")],
+            vec![paragraph(" \t\u{3000}")],
+            vec![paragraph(" 본문 ")],
+            vec![paragraph(""), paragraph(""), paragraph("")],
+            vec![paragraph(" "), paragraph("본문"), paragraph("")],
+            vec![MarkdownBlock::Raw {
+                markdown: " \n\t".into(),
+            }],
+            vec![MarkdownBlock::Raw {
+                markdown: "| 열 |\n| --- |\n| 값 |".into(),
+            }],
+            vec![MarkdownBlock::Heading {
+                level: 1,
+                text: String::new(),
+            }],
+            vec![MarkdownBlock::Checklist {
+                checked: false,
+                text: String::new(),
+            }],
+            vec![MarkdownBlock::BulletList {
+                text: String::new(),
+            }],
+            vec![MarkdownBlock::OrderedList {
+                number: 1,
+                text: String::new(),
+            }],
+            vec![MarkdownBlock::Blockquote {
+                text: String::new(),
+            }],
+            vec![MarkdownBlock::CodeBlock {
+                lang: String::new(),
+                code: String::new(),
+            }],
+            vec![MarkdownBlock::Divider],
+            vec![MarkdownBlock::Image {
+                alt: String::new(),
+                src: "sticky-attachment://photo.png".into(),
+            }],
+        ] {
+            assert_eq!(
+                blocks_are_empty(&blocks),
+                serialize_blocks(&blocks).trim().is_empty(),
+                "{blocks:?}"
+            );
         }
     }
 }
