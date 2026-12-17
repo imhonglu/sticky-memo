@@ -223,6 +223,8 @@ mod tests {
 
     #[test]
     fn preview_includes_latin_digits_and_korean() {
-        assert_eq!(FONT_PREVIEW_SAMPLE, "Abc 123 가나다 — 메모 미리보기");
+        assert!(FONT_PREVIEW_SAMPLE.contains(|c: char| c.is_ascii_alphabetic()));
+        assert!(FONT_PREVIEW_SAMPLE.contains(|c: char| c.is_ascii_digit()));
+        assert!(FONT_PREVIEW_SAMPLE.contains(|c| ('가'..='힣').contains(&c)));
     }
 }

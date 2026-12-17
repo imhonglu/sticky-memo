@@ -156,6 +156,8 @@ fn write_fallback(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) 
 
 #[cfg(test)]
 mod tests {
+    use tempfile::TempDir;
+
     use sticky_memo_domain::StickyColor;
 
     use super::*;
@@ -196,39 +198,61 @@ mod tests {
 
     #[test]
     fn failed_fallback_removes_only_its_own_partial_file() {
-        let dir = crate::test_temp_dir::TestTempDir::new();
+        let dir = TempDir::new().unwrap();
         let path = dir.path().join("note.md");
         let result = write_fallback(&path, |file| {
             file.write_all(b"partial")?;
             Err(io::Error::other("write failed"))
         });
-        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Other);
         assert!(!path.try_exists().unwrap());
         fs::write(&path, "original").unwrap();
-        assert!(write_fallback(&path, |_| Ok(())).is_err());
+        let err = write_fallback(&path, |_| Ok(())).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(path).unwrap(), "original");
     }
 
     #[test]
     fn exports_active_notes_without_overwriting_matching_titles() {
-        let dir = crate::test_temp_dir::TestTempDir::new();
+        let dir = TempDir::new().unwrap();
         let now = OffsetDateTime::UNIX_EPOCH;
         let mut first = Note::new("# 계획/일정:?\n본문", StickyColor::Rose, now);
         first.id = "01234567-0000-7000-8000-000000000001".parse().unwrap();
         let mut second = first.clone();
         second.id = "01234567-0000-7000-8000-000000000002".parse().unwrap();
-        let mut deleted = Note::new("", StickyColor::Sky, now);
+        second.body = "# 계획/일정:?\n두 번째 본문".into();
+        let mut third = second.clone();
+        third.body = "# 계획/일정:?\n세 번째 본문".into();
+        let mut deleted = Note::new("deleted", StickyColor::Sky, now);
+        deleted.id = "89abcdef-0000-7000-8000-000000000003".parse().unwrap();
         deleted.deleted_at = Some(now);
-        let third = second.clone();
         let paths = export_notes_to_dir(&[first, second, third, deleted], dir.path()).unwrap();
         assert_eq!(paths.len(), 3);
         assert_eq!(paths[0], dir.path().join("01234567-계획_일정__.md"));
         assert_eq!(paths[1], dir.path().join("01234567-계획_일정__-2.md"));
         assert_eq!(paths[2], dir.path().join("01234567-계획_일정__-3.md"));
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
-        assert_eq!(
-            fs::read_to_string(&paths[0]).unwrap(),
-            "---\nid: 01234567-0000-7000-8000-000000000001\ncolor: rose\nalways_on_top: false\ncreated_at: 1970-01-01T00:00:00Z\nupdated_at: 1970-01-01T00:00:00Z\n---\n\n# 계획/일정:?\n본문"
-        );
+        assert!(!dir.path().join("89abcdef-deleted.md").try_exists().unwrap());
+
+        for (path, id, body) in [
+            (&paths[0], "01234567-0000-7000-8000-000000000001", "본문"),
+            (
+                &paths[1],
+                "01234567-0000-7000-8000-000000000002",
+                "두 번째 본문",
+            ),
+            (
+                &paths[2],
+                "01234567-0000-7000-8000-000000000002",
+                "세 번째 본문",
+            ),
+        ] {
+            let expected = format!(
+                "---\nid: {id}\ncolor: rose\nalways_on_top: false\n\
+                 created_at: 1970-01-01T00:00:00Z\nupdated_at: 1970-01-01T00:00:00Z\n\
+                 ---\n\n# 계획/일정:?\n{body}"
+            );
+            assert_eq!(fs::read_to_string(path).unwrap(), expected, "{path:?}");
+        }
     }
 }

@@ -49,7 +49,7 @@ impl DesktopBridge {
     /// let bridge = DesktopBridge::inactive();
     /// assert!(!bridge.is_tray_active());
     /// assert!(!bridge.is_hotkey_active());
-    /// assert!(bridge.poll_events().is_empty());
+    /// assert_eq!(bridge.poll_events(), []);
     /// ```
     pub fn inactive() -> Self {
         Self::default()
@@ -119,19 +119,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inactive_bridge_has_no_event_sources() {
-        let bridge = DesktopBridge::inactive();
-        assert!(!bridge.is_tray_active());
-        assert!(!bridge.is_hotkey_active());
-        assert_eq!(bridge.poll_events(), []);
-    }
-
-    #[test]
-    fn default_bridge_reports_only_inactive_flags() {
-        let bridge = DesktopBridge::default();
-        assert_eq!(
-            format!("{bridge:?}"),
-            "DesktopBridge { tray_active: false, hotkey_active: false }"
-        );
+    fn default_and_inactive_bridges_have_no_event_sources() {
+        for bridge in [DesktopBridge::default(), DesktopBridge::inactive()] {
+            assert!(!bridge.is_tray_active());
+            assert!(!bridge.is_hotkey_active());
+            assert_eq!(bridge.poll_events(), []);
+        }
     }
 }

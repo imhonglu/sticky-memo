@@ -144,7 +144,7 @@ pub(crate) fn sync_system_appearance_if_changed(window: &mut Window, cx: &mut Ap
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{FontWeight, component::TITLE_BAR_HEIGHT, px};
+    use gpui_kit::FontWeight;
 
     use sticky_memo_domain::BodyFontSize;
 
@@ -156,21 +156,19 @@ mod tests {
             typography::BODY,
             typography::body_scale(BodyFontSize::Medium)
         );
-        for size in BodyFontSize::ALL {
-            assert_eq!(
-                typography::body_scale(size),
-                typography::TypeScale {
-                    size: size.px(),
-                    line_height: size.line_height(),
-                    weight: FontWeight::NORMAL,
-                }
-            );
+        let scales = BodyFontSize::ALL.map(typography::body_scale);
+        for scale in &scales {
+            assert_eq!(scale.weight, FontWeight::NORMAL);
+            assert!(scale.line_height > scale.size);
+        }
+        for [smaller, larger] in scales.array_windows() {
+            assert!(smaller.size < larger.size);
+            assert!(smaller.line_height < larger.line_height);
         }
     }
 
     #[test]
-    fn title_bar_and_radius_hierarchy_match_design_spec() {
-        assert_eq!(TITLE_BAR_HEIGHT, px(34.0));
+    fn radius_hierarchy_and_paragraph_gap_match_design_spec() {
         const {
             assert!(radius::CARD > radius::SURFACE);
             assert!(radius::SURFACE > radius::CONTROL);

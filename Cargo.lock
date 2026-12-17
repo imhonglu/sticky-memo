@@ -6873,6 +6873,7 @@ dependencies = [
  "sticky-memo-domain",
  "sticky-memo-platform",
  "sticky-memo-storage",
+ "tempfile",
  "time",
  "tracing",
  "tracing-subscriber",
@@ -6912,6 +6913,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sticky-memo-domain",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
 ]

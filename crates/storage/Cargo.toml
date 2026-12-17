@@ -15,5 +15,8 @@ sticky-memo-domain.workspace = true
 thiserror.workspace = true
 time.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

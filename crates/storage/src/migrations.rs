@@ -92,15 +92,13 @@ CREATE INDEX IF NOT EXISTS idx_color_presets_order
 
 #[cfg(test)]
 mod tests {
+    use tempfile::TempDir;
     use time::OffsetDateTime;
 
     use sticky_memo_domain::{AppSettings, BodyFontSize, CustomColorPreset, Note, StickyColor};
 
     use super::*;
-    use crate::{
-        ColorPresetRepository, NoteRepository, SettingsRepository, SqliteNoteRepository,
-        test_temp_dir::TestTempDir,
-    };
+    use crate::{ColorPresetRepository, NoteRepository, SettingsRepository, SqliteNoteRepository};
 
     #[test]
     fn unsupported_versions_preserve_version_schema_and_data() {
@@ -169,7 +167,7 @@ mod tests {
 
     #[test]
     fn v1_upgrade_preserves_notes_and_fts_and_supports_settings() -> Result<(), StorageError> {
-        let dir = TestTempDir::new();
+        let dir = TempDir::new().unwrap();
         let path = dir.path().join("v1.sqlite");
         let mut conn = Connection::open(&path)?;
         let note = create_v1_with_note(&conn)?;
@@ -187,7 +185,7 @@ mod tests {
 
     #[test]
     fn v2_upgrade_preserves_data_and_supports_presets() -> Result<(), StorageError> {
-        let dir = TestTempDir::new();
+        let dir = TempDir::new().unwrap();
         let path = dir.path().join("v2.sqlite");
         let mut conn = Connection::open(&path)?;
         let note = create_v1_with_note(&conn)?;

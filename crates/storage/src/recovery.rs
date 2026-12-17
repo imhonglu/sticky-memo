@@ -131,29 +131,32 @@ pub fn save_unsaved_recovery(
             entries: Vec::new(),
         },
     };
-    let mut positions: HashMap<_, _> = file
-        .entries
+    merge_entries(&mut file.entries, entries);
+    write_recovery(data_dir, &file)?;
+    Ok(())
+}
+
+fn merge_entries(records: &mut Vec<RecoveryRecord>, entries: &[UnsavedNoteRecovery]) {
+    let mut positions: HashMap<_, _> = records
         .iter()
         .enumerate()
         .map(|(index, record)| (record.entry.note_id, index))
         .collect();
     for incoming in entries {
         if let Some(&index) = positions.get(&incoming.note_id) {
-            file.entries[index].merge(incoming);
+            records[index].merge(incoming);
         } else {
-            positions.insert(incoming.note_id, file.entries.len());
-            file.entries.push(RecoveryRecord {
+            positions.insert(incoming.note_id, records.len());
+            records.push(RecoveryRecord {
                 entry: incoming.clone(),
                 copy_id: NoteId::new(),
             });
         }
     }
-    for record in &mut file.entries {
+    for record in records {
         let entry = &mut record.entry;
         entry.bounds = entry.bounds.map(WindowBounds::sanitized);
     }
-    write_recovery(data_dir, &file)?;
-    Ok(())
 }
 
 /// [`save_unsaved_recovery`]로 기록한 변경을 적용하며 재시도 시 같은 ID의 복구본 생성을 건너뜁니다.
@@ -356,12 +359,14 @@ fn write_recovery(data_dir: &Path, recovery: &RecoveryFile) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use rusqlite::Connection;
+    use std::cell::Cell;
+
+    use rusqlite::Error::StatementChangedRows;
 
     use sticky_memo_domain::{NoteFilter, StickyColor};
 
     use super::*;
-    use crate::{SqliteNoteRepository, test_temp_dir::TestTempDir};
+    use crate::SqliteNoteRepository;
 
     const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
 
@@ -374,14 +379,14 @@ mod tests {
         }
     }
 
-    fn records(dir: &TestTempDir) -> Vec<RecoveryRecord> {
+    fn records(dir: &tempfile::TempDir) -> Vec<RecoveryRecord> {
         let bytes = fs::read(dir.path().join(FILE_NAME)).unwrap();
         let file: RecoveryFile = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(file.version, 1);
         file.entries
     }
 
-    fn pending(dir: &TestTempDir) -> Vec<UnsavedNoteRecovery> {
+    fn pending(dir: &tempfile::TempDir) -> Vec<UnsavedNoteRecovery> {
         records(dir)
             .into_iter()
             .map(|record| record.entry)
@@ -390,7 +395,7 @@ mod tests {
 
     #[test]
     fn applies_once_and_reopens_the_note() {
-        let dir = TestTempDir::new();
+        let dir = tempfile::TempDir::new().unwrap();
         let data_dir = dir.path().join("data");
         save_unsaved_recovery(&data_dir, &[]).unwrap();
         assert!(!data_dir.try_exists().unwrap());
@@ -430,11 +435,11 @@ mod tests {
 
     #[test]
     fn merge_preserves_other_notes_and_updates_body_and_bounds_independently() {
-        let dir = TestTempDir::new();
+        let mut records = Vec::new();
         let first = change(NoteId::new(), "그대로");
         let mut second = change(NoteId::new(), "수정본");
         let third = change(NoteId::new(), "추가");
-        save_unsaved_recovery(dir.path(), &[first.clone(), second.clone()]).unwrap();
+        merge_entries(&mut records, &[first.clone(), second.clone()]);
 
         let bounds_only = UnsavedNoteRecovery {
             note_id: second.note_id,
@@ -443,26 +448,28 @@ mod tests {
             bounds: Some(WindowBounds::default()),
         };
         second.bounds = bounds_only.bounds;
-        save_unsaved_recovery(dir.path(), &[bounds_only, third.clone()]).unwrap();
+        merge_entries(&mut records, &[bounds_only, third.clone()]);
         assert_eq!(
-            pending(&dir),
-            [first.clone(), second.clone(), third.clone()]
+            records.iter().map(|r| &r.entry).collect::<Vec<_>>(),
+            [&first, &second, &third]
         );
 
         let cleared = UnsavedNoteRecovery {
             base_body: None,
             ..change(second.note_id, "")
         };
-        save_unsaved_recovery(dir.path(), &[cleared]).unwrap();
-        save_unsaved_recovery(dir.path(), &[]).unwrap();
+        merge_entries(&mut records, &[cleared]);
         second.base_body = None;
         second.body = Some(String::new());
-        assert_eq!(pending(&dir), [first, second, third]);
+        assert_eq!(
+            records.iter().map(|r| &r.entry).collect::<Vec<_>>(),
+            [&first, &second, &third]
+        );
     }
 
     #[test]
     fn merge_in_one_save_keeps_the_latest_bounds_and_body() {
-        let dir = TestTempDir::new();
+        let mut records = Vec::new();
         let mut entry = change(NoteId::new(), "본문");
         let mut moved = UnsavedNoteRecovery {
             bounds: Some(WindowBounds::default()),
@@ -470,25 +477,26 @@ mod tests {
             body: None,
             note_id: entry.note_id,
         };
-        save_unsaved_recovery(dir.path(), std::slice::from_ref(&moved)).unwrap();
-        let previous_id = records(&dir)[0].copy_id;
+        merge_entries(&mut records, std::slice::from_ref(&moved));
+        let previous_id = records[0].copy_id;
         moved.bounds = Some(WindowBounds {
             x: Some(75.0),
             ..WindowBounds::default()
         });
         let latest_bounds = moved.bounds;
-        save_unsaved_recovery(dir.path(), &[entry.clone(), moved]).unwrap();
+        merge_entries(&mut records, &[entry.clone(), moved]);
         entry.bounds = latest_bounds;
-        assert_eq!(pending(&dir), [entry]);
-        assert_ne!(records(&dir)[0].copy_id, previous_id);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].entry, entry);
+        assert_ne!(records[0].copy_id, previous_id);
     }
 
     #[test]
     fn copy_id_changes_only_for_a_new_body() {
-        let dir = TestTempDir::new();
+        let mut records = Vec::new();
         let mut entry = change(NoteId::new(), "수정본");
-        save_unsaved_recovery(dir.path(), std::slice::from_ref(&entry)).unwrap();
-        let copy_id = records(&dir)[0].copy_id;
+        merge_entries(&mut records, std::slice::from_ref(&entry));
+        let copy_id = records[0].copy_id;
         assert_ne!(copy_id, entry.note_id);
 
         let bounds_only = UnsavedNoteRecovery {
@@ -497,25 +505,51 @@ mod tests {
             body: None,
             bounds: Some(WindowBounds::default()),
         };
-        save_unsaved_recovery(dir.path(), &[bounds_only]).unwrap();
-        assert_eq!(records(&dir)[0].copy_id, copy_id);
+        merge_entries(&mut records, &[bounds_only]);
+        assert_eq!(records[0].copy_id, copy_id);
 
         entry.base_body = Some("다른 기준".into());
-        save_unsaved_recovery(dir.path(), std::slice::from_ref(&entry)).unwrap();
-        let same = records(&dir);
-        assert_eq!(same[0].copy_id, copy_id);
-        assert_eq!(same[0].entry.base_body, entry.base_body);
+        merge_entries(&mut records, std::slice::from_ref(&entry));
+        assert_eq!(records[0].copy_id, copy_id);
+        assert_eq!(records[0].entry.base_body, entry.base_body);
 
         entry.body = Some("새 본문".into());
-        save_unsaved_recovery(dir.path(), &[entry]).unwrap();
-        assert_ne!(records(&dir)[0].copy_id, copy_id);
+        merge_entries(&mut records, &[entry]);
+        assert_eq!(records.len(), 1);
+        assert_ne!(records[0].copy_id, copy_id);
+    }
+
+    #[test]
+    fn save_merges_with_existing_file_and_preserves_copy_id() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let entries = [
+            change(NoteId::new(), "수정본"),
+            change(NoteId::new(), "유지할 본문"),
+        ];
+        save_unsaved_recovery(dir.path(), &entries).unwrap();
+        let [mut entry, untouched] = entries;
+        let initial = records(&dir);
+        let moved = UnsavedNoteRecovery {
+            note_id: entry.note_id,
+            base_body: None,
+            body: None,
+            bounds: Some(WindowBounds::default()),
+        };
+        entry.bounds = moved.bounds;
+        save_unsaved_recovery(dir.path(), &[moved]).unwrap();
+        save_unsaved_recovery(dir.path(), &[]).unwrap();
+        let saved = records(&dir);
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].entry, entry);
+        assert_eq!(saved[0].copy_id, initial[0].copy_id);
+        assert_eq!(saved[1].entry, untouched);
+        assert_eq!(saved[1].copy_id, initial[1].copy_id);
     }
 
     #[test]
     fn save_sanitizes_nonfinite_coordinates_and_sizes_and_enforces_minimums() {
-        let dir = TestTempDir::new();
-        let mut entry = change(NoteId::new(), "본문");
-        for bounds in [
+        let dir = tempfile::TempDir::new().unwrap();
+        let cases = [
             WindowBounds {
                 x: Some(f32::NAN),
                 y: Some(f32::NEG_INFINITY),
@@ -527,10 +561,16 @@ mod tests {
                 height: f32::NAN,
                 ..WindowBounds::default()
             },
-        ] {
-            entry.bounds = Some(bounds);
-            save_unsaved_recovery(dir.path(), std::slice::from_ref(&entry)).unwrap();
-            let saved = pending(&dir)[0].bounds.unwrap();
+        ];
+        let entries = cases.map(|bounds| UnsavedNoteRecovery {
+            bounds: Some(bounds),
+            ..change(NoteId::new(), "본문")
+        });
+        save_unsaved_recovery(dir.path(), &entries).unwrap();
+        let saved_entries = pending(&dir);
+        assert_eq!(saved_entries.len(), cases.len());
+        for (entry, bounds) in saved_entries.iter().zip(cases) {
+            let saved = entry.bounds.unwrap();
             assert_eq!((saved.x, saved.y), (None, None));
             assert_eq!(saved, bounds.sanitized());
         }
@@ -538,7 +578,7 @@ mod tests {
 
     #[test]
     fn bounds_only_changes_preserve_body_and_skip_equivalent_sizes() {
-        let dir = TestTempDir::new();
+        let dir = tempfile::TempDir::new().unwrap();
         let repo = SqliteNoteRepository::open_in_memory().unwrap();
         let note = Note::new("외부 수정", StickyColor::Mint, NOW);
         repo.create(&note).unwrap();
@@ -576,7 +616,7 @@ mod tests {
 
     #[test]
     fn matching_body_with_stale_base_updates_only_the_original_bounds() {
-        let dir = TestTempDir::new();
+        let dir = tempfile::TempDir::new().unwrap();
         let repo = SqliteNoteRepository::open_in_memory().unwrap();
         let mut note = Note::new("반영된 본문", StickyColor::Sky, NOW);
         repo.create(&note).unwrap();
@@ -594,7 +634,7 @@ mod tests {
 
     #[test]
     fn reopens_closed_note_even_when_body_and_bounds_match() {
-        let dir = TestTempDir::new();
+        let dir = tempfile::TempDir::new().unwrap();
         let repo = SqliteNoteRepository::open_in_memory().unwrap();
         let mut note = Note::new("저장된 본문", StickyColor::Mint, NOW);
         note.is_open = false;
@@ -613,7 +653,7 @@ mod tests {
 
     #[test]
     fn conflict_preserves_original_and_copies_body_color_and_bounds() {
-        let dir = TestTempDir::new();
+        let dir = tempfile::TempDir::new().unwrap();
         let repo = SqliteNoteRepository::open_in_memory().unwrap();
         let note = Note::new("외부 수정", StickyColor::Rose, NOW);
         repo.create(&note).unwrap();
@@ -640,7 +680,7 @@ mod tests {
 
     #[test]
     fn deleted_and_missing_notes_only_recover_nonempty_bodies() {
-        let dir = TestTempDir::new();
+        let dir = tempfile::TempDir::new().unwrap();
         let repo = SqliteNoteRepository::open_in_memory().unwrap();
         let note = Note::new("원본", StickyColor::Mint, NOW);
         repo.create(&note).unwrap();
@@ -672,16 +712,62 @@ mod tests {
         }
     }
 
+    struct SpyNoteRepository;
+
+    impl NoteRepository for SpyNoteRepository {
+        fn list(&self, _: &NoteFilter) -> Result<Vec<Note>, StorageError> {
+            panic!("격리 중 list 호출");
+        }
+
+        fn get(&self, _: NoteId) -> Result<Option<Note>, StorageError> {
+            panic!("격리 중 get 호출");
+        }
+
+        fn create(&self, _: &Note) -> Result<Note, StorageError> {
+            panic!("격리 중 create 호출");
+        }
+
+        fn update(
+            &self,
+            _: NoteId,
+            _: &NotePatch,
+            _: OffsetDateTime,
+        ) -> Result<Note, StorageError> {
+            panic!("격리 중 update 호출");
+        }
+
+        fn soft_delete(&self, _: NoteId, _: OffsetDateTime) -> Result<(), StorageError> {
+            panic!("격리 중 soft_delete 호출");
+        }
+
+        fn restore(&self, _: NoteId, _: OffsetDateTime) -> Result<Note, StorageError> {
+            panic!("격리 중 restore 호출");
+        }
+
+        fn purge(&self, _: NoteId) -> Result<(), StorageError> {
+            panic!("격리 중 purge 호출");
+        }
+    }
+
     #[test]
     fn apply_and_save_quarantine_invalid_files_without_losing_bytes() {
-        let dir = TestTempDir::new();
-        let repo = SqliteNoteRepository::open_in_memory().unwrap();
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = SpyNoteRepository;
         let path = dir.path().join(FILE_NAME);
-        let invalid = ["{", r#"{"version":99,"entries":[]}"#];
+        let invalid = [
+            "{",
+            r#"{"version":99,"entries":[{"note_id":"00000000-0000-7000-8000-000000000001","base_body":"원본","body":"미지원","bounds":null}]}"#,
+        ];
         for content in invalid {
             fs::write(&path, content).unwrap();
             let report = apply_unsaved_recovery(&repo, dir.path(), NOW).unwrap();
-            assert!(report.quarantined_corrupt_file);
+            assert_eq!(
+                report,
+                RecoveryReport {
+                    quarantined_corrupt_file: true,
+                    ..RecoveryReport::default()
+                }
+            );
             assert!(!path.try_exists().unwrap());
         }
         fs::write(&path, "broken").unwrap();
@@ -705,21 +791,68 @@ mod tests {
         }
     }
 
-    fn failing_update_repo(dir: &TestTempDir) -> (SqliteNoteRepository, Connection, Note) {
-        let db = dir.path().join("notes.sqlite");
-        let repo = SqliteNoteRepository::open(&db).unwrap();
-        let note = Note::new("원본", StickyColor::Sky, NOW);
-        repo.create(&note).unwrap();
-        let conn = Connection::open(db).unwrap();
-        conn.execute_batch(
-            "CREATE TRIGGER fail_update BEFORE UPDATE ON notes
-             BEGIN SELECT RAISE(ABORT, 'write failed'); END;",
-        )
-        .unwrap();
-        (repo, conn, note)
+    struct FailingNoteRepository {
+        inner: SqliteNoteRepository,
+        fail_update: Cell<bool>,
     }
 
-    fn apply_with_blocked_path(repo: &SqliteNoteRepository, dir: &TestTempDir) -> StorageError {
+    impl NoteRepository for FailingNoteRepository {
+        fn list(&self, filter: &NoteFilter) -> Result<Vec<Note>, StorageError> {
+            self.inner.list(filter)
+        }
+
+        fn get(&self, id: NoteId) -> Result<Option<Note>, StorageError> {
+            self.inner.get(id)
+        }
+
+        fn create(&self, note: &Note) -> Result<Note, StorageError> {
+            self.inner.create(note)
+        }
+
+        fn update(
+            &self,
+            id: NoteId,
+            patch: &NotePatch,
+            now: OffsetDateTime,
+        ) -> Result<Note, StorageError> {
+            if self.fail_update.get() {
+                return Err(StorageError::Sqlite(StatementChangedRows(0)));
+            }
+            self.inner.update(id, patch, now)
+        }
+
+        fn soft_delete(&self, id: NoteId, now: OffsetDateTime) -> Result<(), StorageError> {
+            self.inner.soft_delete(id, now)
+        }
+
+        fn restore(&self, id: NoteId, now: OffsetDateTime) -> Result<Note, StorageError> {
+            self.inner.restore(id, now)
+        }
+
+        fn purge(&self, id: NoteId) -> Result<(), StorageError> {
+            self.inner.purge(id)
+        }
+    }
+
+    fn failing_update_repo() -> (FailingNoteRepository, Note) {
+        let repo = FailingNoteRepository {
+            inner: SqliteNoteRepository::open_in_memory().unwrap(),
+            fail_update: Cell::new(true),
+        };
+        let note = Note::with_id(
+            "00000000-0000-7000-8000-000000000001".parse().unwrap(),
+            "원본",
+            StickyColor::Sky,
+            NOW,
+        );
+        repo.create(&note).unwrap();
+        (repo, note)
+    }
+
+    fn apply_with_blocked_path(
+        repo: &impl NoteRepository,
+        dir: &tempfile::TempDir,
+    ) -> StorageError {
         let RecoveryState::Ready(file) = read_recovery(dir.path()).unwrap() else {
             panic!("복구 파일이 필요합니다");
         };
@@ -736,31 +869,29 @@ mod tests {
 
     #[test]
     fn first_failure_preserves_legacy_file_byte_for_byte() {
-        let dir = TestTempDir::new();
-        let (repo, conn, note) = failing_update_repo(&dir);
+        let dir = tempfile::TempDir::new().unwrap();
+        let (repo, note) = failing_update_repo();
         let path = dir.path().join(FILE_NAME);
-        let legacy = serde_json::json!({
-            "version": 1,
-            "entries": [change(note.id, "재시도")],
-        });
-        let bytes = serde_json::to_vec_pretty(&legacy).unwrap();
-        fs::write(&path, &bytes).unwrap();
+        let legacy = r#"{"version":1,"entries":[{"note_id":"00000000-0000-7000-8000-000000000001","base_body":"원본","body":"재시도","bounds":null}]}"#;
+        fs::write(&path, legacy.as_bytes()).unwrap();
         assert!(matches!(
             apply_unsaved_recovery(&repo, dir.path(), NOW),
-            Err(StorageError::Sqlite(_))
+            Err(StorageError::Sqlite(StatementChangedRows(0)))
         ));
-        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read(&path).unwrap(), legacy.as_bytes());
+        assert_eq!(repo.get(note.id).unwrap().as_ref(), Some(&note));
 
-        conn.execute_batch("DROP TRIGGER fail_update").unwrap();
+        repo.fail_update.set(false);
         let report = apply_unsaved_recovery(&repo, dir.path(), NOW).unwrap();
         assert_eq!(report.applied, 1);
         assert_eq!(repo.get(note.id).unwrap().unwrap().body, "재시도");
+        assert!(!path.try_exists().unwrap());
     }
 
     #[test]
     fn failed_update_keeps_only_unfinished_entries_for_retry() {
-        let dir = TestTempDir::new();
-        let (repo, conn, note) = failing_update_repo(&dir);
+        let dir = tempfile::TempDir::new().unwrap();
+        let (repo, note) = failing_update_repo();
         let entries = [
             change(NoteId::new(), "먼저 복구"),
             change(note.id, "재시도"),
@@ -769,13 +900,13 @@ mod tests {
         save_unsaved_recovery(dir.path(), &entries).unwrap();
         assert!(matches!(
             apply_unsaved_recovery(&repo, dir.path(), NOW),
-            Err(StorageError::Sqlite(_))
+            Err(StorageError::Sqlite(StatementChangedRows(0)))
         ));
         assert_eq!(pending(&dir), entries[1..]);
         assert_eq!(repo.get(note.id).unwrap().as_ref(), Some(&note));
         assert_eq!(repo.list(&NoteFilter::default()).unwrap().len(), 2);
 
-        conn.execute_batch("DROP TRIGGER fail_update").unwrap();
+        repo.fail_update.set(false);
         let report = apply_unsaved_recovery(&repo, dir.path(), NOW).unwrap();
         assert_eq!(report.applied, 1);
         assert_eq!(report.preserved_as_copies, 1);
@@ -786,8 +917,8 @@ mod tests {
 
     #[test]
     fn failed_rewrite_preserves_both_errors_and_retry_skips_existing_copy() {
-        let dir = TestTempDir::new();
-        let (repo, conn, note) = failing_update_repo(&dir);
+        let dir = tempfile::TempDir::new().unwrap();
+        let (repo, note) = failing_update_repo();
         let entries = [
             change(NoteId::new(), "먼저 복구"),
             change(note.id, "재시도"),
@@ -799,11 +930,14 @@ mod tests {
         let StorageError::RecoveryPersistFailed { apply, persist } = err else {
             panic!("두 오류를 모두 보존해야 합니다: {err}");
         };
-        assert!(matches!(*apply, StorageError::Sqlite(_)));
+        assert!(matches!(
+            *apply,
+            StorageError::Sqlite(StatementChangedRows(0))
+        ));
         assert!(persist.raw_os_error().is_some());
         assert_eq!(repo.get(copy_id).unwrap().unwrap().body, "먼저 복구");
 
-        conn.execute_batch("DROP TRIGGER fail_update").unwrap();
+        repo.fail_update.set(false);
         let report = apply_unsaved_recovery(&repo, dir.path(), NOW).unwrap();
         assert_eq!(report.skipped, 1);
         assert_eq!(report.applied, 1);
@@ -814,7 +948,7 @@ mod tests {
 
     #[test]
     fn failed_file_removal_does_not_duplicate_conflict_copy_on_retry() {
-        let dir = TestTempDir::new();
+        let dir = tempfile::TempDir::new().unwrap();
         let repo = SqliteNoteRepository::open_in_memory().unwrap();
         let note = Note::new("외부 수정", StickyColor::Rose, NOW);
         repo.create(&note).unwrap();
@@ -835,7 +969,7 @@ mod tests {
 
     #[test]
     fn failed_rename_removes_the_temporary_file() {
-        let dir = TestTempDir::new();
+        let dir = tempfile::TempDir::new().unwrap();
         let target = dir.path().join(FILE_NAME);
         fs::create_dir(&target).unwrap();
         let file = RecoveryFile {

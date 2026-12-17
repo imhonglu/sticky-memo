@@ -141,6 +141,19 @@ fn reject_symlink_under(data_dir: &Path, target: &Path) -> Result<(), Attachment
     Ok(())
 }
 
+fn validate_attachment_size(len: usize) -> Result<(), AttachmentError> {
+    if len == 0 {
+        return Err(AttachmentError::Empty);
+    }
+    if len > MAX_ATTACHMENT_BYTES {
+        return Err(AttachmentError::TooLarge {
+            actual: len,
+            max: MAX_ATTACHMENT_BYTES,
+        });
+    }
+    Ok(())
+}
+
 /// 이미지를 메모별 디렉터리에 원자적으로 저장하고 본문에 넣을 첨부 URI를 반환합니다.
 ///
 /// 선언한 형식과 헤더가 다르면 실제 시그니처에 맞는 확장자를 사용합니다.
@@ -157,15 +170,7 @@ pub fn save_note_attachment(
     format: AttachmentFormat,
     bytes: &[u8],
 ) -> Result<String, AttachmentError> {
-    if bytes.is_empty() {
-        return Err(AttachmentError::Empty);
-    }
-    if bytes.len() > MAX_ATTACHMENT_BYTES {
-        return Err(AttachmentError::TooLarge {
-            actual: bytes.len(),
-            max: MAX_ATTACHMENT_BYTES,
-        });
-    }
+    validate_attachment_size(bytes.len())?;
     let format = if format.matches_signature(bytes) {
         format
     } else {
@@ -307,16 +312,12 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
-    use crate::test_temp_dir::TestTempDir;
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\npayload";
     const JPEG: &[u8] = b"\xff\xd8\xffpayload";
 
     #[test]
-    fn all_formats_round_trip_in_the_note_directory() {
-        let data = TestTempDir::new();
-        let id = NoteId::new();
-        let dir = data.path().join("attachments").join(id.to_string());
+    fn signatures_identify_formats_and_extensions() {
         let cases: &[(AttachmentFormat, &[u8], &str)] = &[
             (AttachmentFormat::Png, PNG, "png"),
             (AttachmentFormat::Jpeg, JPEG, "jpg"),
@@ -327,8 +328,30 @@ mod tests {
             (AttachmentFormat::Tiff, b"II*\0", "tiff"),
             (AttachmentFormat::Tiff, b"MM\0*", "tiff"),
         ];
+        let id = NoteId::new();
+        let dir = Path::new("data").join("attachments").join(id.to_string());
         for &(format, bytes, extension) in cases {
+            assert_eq!(format.extension(), extension);
+            assert!(format.matches_signature(bytes));
             assert_eq!(AttachmentFormat::detect(bytes), Some(format));
+            let src = format!("{ATTACHMENT_URI_PREFIX}sample.{extension}");
+            assert_eq!(
+                resolve_note_attachment_path(Path::new("data"), id, &src),
+                Some(dir.join(format!("sample.{extension}")))
+            );
+        }
+    }
+
+    #[test]
+    fn png_and_jpeg_round_trip_in_the_note_directory() {
+        let data = tempfile::TempDir::new().unwrap();
+        let id = NoteId::new();
+        let dir = data.path().join("attachments").join(id.to_string());
+        let cases = [
+            (AttachmentFormat::Png, PNG, "png"),
+            (AttachmentFormat::Jpeg, JPEG, "jpg"),
+        ];
+        for (format, bytes, extension) in cases {
             let src = save_note_attachment(data.path(), id, format, bytes).unwrap();
             let filename = src.strip_prefix("sticky-attachment://").unwrap();
             let (stem, ext) = filename.split_once('.').unwrap();
@@ -350,7 +373,7 @@ mod tests {
 
     #[test]
     fn signature_overrides_incorrect_clipboard_format() {
-        let data = TestTempDir::new();
+        let data = tempfile::TempDir::new().unwrap();
         let id = NoteId::new();
         let src = save_note_attachment(data.path(), id, AttachmentFormat::Png, JPEG).unwrap();
         let path = resolve_note_attachment_path(data.path(), id, &src).unwrap();
@@ -360,7 +383,7 @@ mod tests {
 
     #[test]
     fn rejects_unrecognized_or_truncated_headers_before_creating_directories() {
-        let data = TestTempDir::new();
+        let data = tempfile::TempDir::new().unwrap();
         let invalid: &[&[u8]] = &[
             b"not an image",
             b"\x89PNG\r\n\x1a",
@@ -386,7 +409,7 @@ mod tests {
 
     #[test]
     fn rejects_empty_input_before_signature_detection() {
-        let data = TestTempDir::new();
+        let data = tempfile::TempDir::new().unwrap();
         assert!(matches!(
             save_note_attachment(data.path(), NoteId::new(), AttachmentFormat::Png, &[]),
             Err(AttachmentError::Empty)
@@ -396,20 +419,30 @@ mod tests {
 
     #[test]
     fn size_limit_is_inclusive_and_reports_the_first_excess_byte() {
-        let data = TestTempDir::new();
-        let id = NoteId::new();
-        let limit = 20 * 1024 * 1024;
-        let mut bytes = vec![0; limit + 1];
+        assert_eq!(MAX_ATTACHMENT_BYTES, 20 * 1024 * 1024);
         assert!(matches!(
-            save_note_attachment(data.path(), id, AttachmentFormat::Png, &bytes),
-            Err(AttachmentError::TooLarge { actual, max }) if actual == limit + 1 && max == limit
+            validate_attachment_size(0),
+            Err(AttachmentError::Empty)
         ));
-        assert!(!data.path().join("attachments").exists());
-        bytes[..PNG.len()].copy_from_slice(PNG);
-        let src =
-            save_note_attachment(data.path(), id, AttachmentFormat::Png, &bytes[..limit]).unwrap();
-        let path = resolve_note_attachment_path(data.path(), id, &src).unwrap();
-        assert_eq!(fs::metadata(path).unwrap().len(), 20 * 1024 * 1024);
+        validate_attachment_size(1).unwrap();
+        validate_attachment_size(MAX_ATTACHMENT_BYTES).unwrap();
+        assert!(matches!(
+            validate_attachment_size(MAX_ATTACHMENT_BYTES + 1),
+            Err(AttachmentError::TooLarge { actual, max: MAX_ATTACHMENT_BYTES })
+                if actual == MAX_ATTACHMENT_BYTES + 1
+        ));
+    }
+
+    #[test]
+    fn rejects_oversized_input_before_creating_directories() {
+        let data = tempfile::TempDir::new().unwrap();
+        let bytes = vec![0; MAX_ATTACHMENT_BYTES + 1];
+        assert!(matches!(
+            save_note_attachment(data.path(), NoteId::new(), AttachmentFormat::Png, &bytes),
+            Err(AttachmentError::TooLarge { actual, max: MAX_ATTACHMENT_BYTES })
+                if actual == bytes.len()
+        ));
+        assert!(!data.path().join("attachments").try_exists().unwrap());
     }
 
     #[test]
@@ -477,7 +510,7 @@ mod tests {
 
     #[test]
     fn invalid_reference_cannot_delete_a_file_outside_the_note_directory() {
-        let data = TestTempDir::new();
+        let data = tempfile::TempDir::new().unwrap();
         let id = NoteId::new();
         fs::create_dir_all(attachment_dir(data.path(), id)).unwrap();
         let protected = data.path().join("attachments/a.png");
@@ -491,7 +524,7 @@ mod tests {
 
     #[test]
     fn local_attachment_requires_an_existing_regular_file() {
-        let data = TestTempDir::new();
+        let data = tempfile::TempDir::new().unwrap();
         let id = NoteId::new();
         let src = "sticky-attachment://photo.png";
         let path = resolve_note_attachment_path(data.path(), id, src).unwrap();
@@ -545,8 +578,8 @@ mod tests {
     #[cfg(any(unix, target_os = "windows"))]
     fn check_linked_directories<G>(create_link: impl Fn(&Path, &Path) -> G) {
         for link_root in [true, false] {
-            let data = TestTempDir::new();
-            let outside = TestTempDir::new();
+            let data = tempfile::TempDir::new().unwrap();
+            let outside = tempfile::TempDir::new().unwrap();
             let id = NoteId::new();
             let root = data.path().join("attachments");
             let (link, external_dir) = if link_root {
@@ -593,8 +626,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn linked_attachment_file_cannot_be_displayed_or_deleted() {
-        let data = TestTempDir::new();
-        let outside = TestTempDir::new();
+        let data = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
         let id = NoteId::new();
         let src = "sticky-attachment://photo.png";
         let original = outside.path().join("original.png");
@@ -617,7 +650,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn metadata_errors_other_than_not_found_stop_path_validation() {
-        let data = TestTempDir::new();
+        let data = tempfile::TempDir::new().unwrap();
         fs::write(data.path().join("attachments"), PNG).unwrap();
         let dir = attachment_dir(data.path(), NoteId::new());
         assert!(matches!(
@@ -628,7 +661,7 @@ mod tests {
 
     #[test]
     fn deleting_the_last_attachment_removes_only_the_empty_note_directory() {
-        let data = TestTempDir::new();
+        let data = tempfile::TempDir::new().unwrap();
         let id = NoteId::new();
         let first = save_note_attachment(data.path(), id, AttachmentFormat::Png, PNG).unwrap();
         let second = save_note_attachment(data.path(), id, AttachmentFormat::Png, PNG).unwrap();
@@ -645,7 +678,7 @@ mod tests {
 
     #[test]
     fn purge_is_idempotent_and_isolated_to_one_note() {
-        let data = TestTempDir::new();
+        let data = tempfile::TempDir::new().unwrap();
         let id = NoteId::new();
         let other = NoteId::new();
         save_note_attachment(data.path(), id, AttachmentFormat::Png, PNG).unwrap();
@@ -660,7 +693,7 @@ mod tests {
 
     #[test]
     fn failed_rename_cleans_up_the_temporary_file() {
-        let data = TestTempDir::new();
+        let data = tempfile::TempDir::new().unwrap();
         let target = data.path().join("image.png");
         fs::create_dir(&target).unwrap();
         assert!(write_attachment(&target, PNG).is_err());
@@ -670,7 +703,7 @@ mod tests {
 
     #[test]
     fn temporary_file_collision_preserves_the_existing_file() {
-        let data = TestTempDir::new();
+        let data = tempfile::TempDir::new().unwrap();
         let tmp = data.path().join("image.tmp");
         fs::write(&tmp, JPEG).unwrap();
         let target = data.path().join("image.png");

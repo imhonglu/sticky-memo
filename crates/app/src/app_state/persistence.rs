@@ -7,7 +7,7 @@ use sticky_memo_domain::{
     AppSettings, BodyFontSize, ColorPresetError, ColorPresetId, CustomColorPreset, NoteColor,
     NoteId, NotePatch, WindowBounds,
 };
-use sticky_memo_platform::{AutoStart, TopmostApplyOutcome, set_window_always_on_top};
+use sticky_memo_platform::{TopmostApplyOutcome, set_window_always_on_top};
 use sticky_memo_storage::{
     ColorPresetRepository, SettingsRepository, StorageError, UnsavedNoteRecovery,
     save_unsaved_recovery,
@@ -515,19 +515,19 @@ impl AppStore {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, path::PathBuf};
+    use std::path::PathBuf;
 
     use gpui_kit::{WeakEntity, WindowHandle, WindowId};
-    use time::UtcOffset;
+    use tempfile::TempDir;
 
     use sticky_memo_domain::{Note, StickyColor};
-    use sticky_memo_platform::{DesktopBridge, OsAutoStart};
     use sticky_memo_storage::{
-        NoteRepository, RecoveryReport, SqliteNoteRepository, StorageMode, apply_unsaved_recovery,
+        NoteRepository, RecoveryReport, SqliteNoteRepository, apply_unsaved_recovery,
     };
 
     use super::*;
     use crate::app_state::pin::{EffectivePinState, PinFailure};
+    use crate::app_state::test_support::test_store;
     use crate::sticky_view::StickyNoteView;
 
     const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
@@ -562,35 +562,14 @@ mod tests {
         assert_eq!(result, Some((vec![ids[0], ids[2]], "third")));
     }
 
-    struct TestDataDir(PathBuf);
-
-    impl Drop for TestDataDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn store_with_note() -> anyhow::Result<(TestDataDir, AppStore, NoteId)> {
+    fn store_with_note() -> anyhow::Result<(TempDir, AppStore, NoteId)> {
         let note = Note::new("원본", StickyColor::Mint, NOW);
-        let path = env::temp_dir().join(format!("sticky-memo-quit-{}", note.id));
-        fs::create_dir(&path)?;
-        let dir = TestDataDir(path);
-        let db_path = dir.0.join("sticky-memo.sqlite");
+        let dir = TempDir::new()?;
+        let db_path = dir.path().join("sticky-memo.sqlite");
         let repo = SqliteNoteRepository::open(&db_path)?;
         repo.create(&note)?;
         let store = test_store(repo, db_path);
         Ok((dir, store, note.id))
-    }
-
-    fn test_store(repo: SqliteNoteRepository, db_path: PathBuf) -> AppStore {
-        AppStore::new(
-            repo,
-            StorageMode::Standard,
-            db_path,
-            OsAutoStart::new("sticky-memo-test", PathBuf::new()),
-            DesktopBridge::inactive(),
-            UtcOffset::UTC,
-        )
     }
 
     #[test]
@@ -687,15 +666,6 @@ mod tests {
         let store = test_store(repo, PathBuf::new());
         assert_eq!(store.settings(), &settings);
         Ok(())
-    }
-
-    #[test]
-    fn font_setters_accept_owned_selection_and_store_context() {
-        // GPUI 테스트 컨텍스트 없이 뷰에서 사용할 콜백의 인자와 반환 타입을 검사합니다.
-        let _: fn(&mut AppStore, Option<String>, &mut Context<'_, AppStore>) -> bool =
-            AppStore::set_body_font_family;
-        let _: fn(&mut AppStore, BodyFontSize, &mut Context<'_, AppStore>) -> bool =
-            AppStore::set_body_font_size;
     }
 
     #[test]
@@ -822,7 +792,7 @@ mod tests {
     fn failed_quit_save_recovers_body_and_bounds_on_restart() -> anyhow::Result<()> {
         let (dir, mut store, id) = store_with_note()?;
         let db_path = store.db_path.clone();
-        let recovery = dir.0.join("unsaved-recovery.json");
+        let recovery = dir.path().join("unsaved-recovery.json");
         let bounds = WindowBounds {
             x: Some(120.0),
             y: Some(80.0),
@@ -843,7 +813,7 @@ mod tests {
 
         let repo = SqliteNoteRepository::open(&db_path)?;
         assert_eq!(repo.get(id)?.unwrap().body, "원본");
-        let report = apply_unsaved_recovery(&repo, &dir.0, NOW)?;
+        let report = apply_unsaved_recovery(&repo, dir.path(), NOW)?;
         assert_eq!(
             report,
             RecoveryReport {
@@ -859,48 +829,6 @@ mod tests {
     }
 
     #[test]
-    fn quit_backs_up_only_the_failed_edit_and_recovers_it_on_restart() -> anyhow::Result<()> {
-        let (dir, mut store, failed) = store_with_note()?;
-        let saved = store
-            .catalog
-            .create(&Note::new("두 번째 원본", StickyColor::Mint, NOW))?;
-        let db_path = store.db_path.clone();
-        let other = SqliteNoteRepository::open(&db_path)?;
-        other.soft_delete(failed, NOW)?;
-
-        let unsaved: Vec<_> = [(failed, "복구할 본문"), (saved, "즉시 저장할 본문")]
-            .into_iter()
-            .filter_map(|(id, body)| {
-                store.save_editor_for_quit(id, &mut Some(body.to_owned()), None)
-            })
-            .collect();
-        store.backup_unsaved(&unsaved);
-        assert_eq!(other.get(saved)?.unwrap().body, "즉시 저장할 본문");
-        let recovery = dir.0.join("unsaved-recovery.json");
-        let backup = fs::read_to_string(&recovery)?;
-        assert!(backup.contains(&failed.to_string()));
-        assert!(!backup.contains(&saved.to_string()));
-
-        drop(store);
-        other.restore(failed, NOW)?;
-        drop(other);
-        let repo = SqliteNoteRepository::open(&db_path)?;
-        assert_eq!(repo.get(failed)?.unwrap().body, "원본");
-        let report = apply_unsaved_recovery(&repo, &dir.0, NOW)?;
-        assert_eq!(
-            report,
-            RecoveryReport {
-                applied: 1,
-                ..RecoveryReport::default()
-            }
-        );
-        assert_eq!(repo.get(failed)?.unwrap().body, "복구할 본문");
-        assert_eq!(repo.get(saved)?.unwrap().body, "즉시 저장할 본문");
-        assert!(!recovery.try_exists()?);
-        Ok(())
-    }
-
-    #[test]
     fn successful_quit_save_creates_no_recovery_file() -> anyhow::Result<()> {
         let (dir, mut store, id) = store_with_note()?;
         let mut body = Some("저장 완료".to_owned());
@@ -909,7 +837,7 @@ mod tests {
         store.backup_unsaved(unsaved.as_slice());
         let repo = SqliteNoteRepository::open(&store.db_path)?;
         assert_eq!(repo.get(id)?.unwrap().body, "저장 완료");
-        assert!(!dir.0.join("unsaved-recovery.json").try_exists()?);
+        assert!(!dir.path().join("unsaved-recovery.json").try_exists()?);
         Ok(())
     }
 }

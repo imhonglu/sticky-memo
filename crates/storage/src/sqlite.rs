@@ -421,20 +421,34 @@ mod tests {
         let valid = CustomColorPreset::new("하늘", 0, -1, NOW).unwrap();
         repo.upsert_color_preset(&valid)?;
         let preset = CustomColorPreset::new("바다", 0, 0, NOW).unwrap();
-        for assignment in [
-            "name = '  '",
-            "background_rgb = -1",
-            "background_rgb = 16777216",
-            "created_at = 'bad'",
-            "id = 'bad'",
-        ] {
-            repo.upsert_color_preset(&preset)?;
-            repo.conn.execute(
+        repo.upsert_color_preset(&preset)?;
+        let list_with_corrupt_row = |assignment: &str| {
+            let tx = repo.conn.unchecked_transaction().unwrap();
+            tx.execute(
                 &format!("UPDATE color_presets SET {assignment} WHERE id = ?"),
                 [preset.id.to_string()],
-            )?;
-            assert!(repo.list_color_presets().is_err(), "{assignment}");
+            )
+            .unwrap();
+            let result = repo.list_color_presets();
+            tx.rollback().unwrap();
+            result
+        };
+        for (assignment, expected) in [
+            ("name = '  '", "  "),
+            ("background_rgb = -1", "-1"),
+            ("background_rgb = 16777216", "16777216"),
+            ("id = 'bad'", "bad"),
+        ] {
+            let error = list_with_corrupt_row(assignment).unwrap_err();
+            assert!(
+                matches!(&error, StorageError::Domain(DomainError::InvalidColor(value)) if value == expected),
+                "{assignment}: {error:?}"
+            );
         }
+        assert!(matches!(
+            list_with_corrupt_row("created_at = 'bad'"),
+            Err(StorageError::InvalidTimestamp { value, .. }) if value == "bad"
+        ));
         Ok(())
     }
 
@@ -539,7 +553,7 @@ mod tests {
 
     #[test]
     fn font_settings_survive_reopening_database() -> Result<(), StorageError> {
-        let dir = crate::test_temp_dir::TestTempDir::new();
+        let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("settings.sqlite");
         let settings = AppSettings::default()
             .with_body_font_family(Some("맑은 고딕"))
@@ -611,7 +625,7 @@ mod tests {
 
     #[test]
     fn file_database_uses_wal_and_persists_notes() {
-        let dir = crate::test_temp_dir::TestTempDir::new();
+        let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("data/sticky-memo.sqlite");
         let repo = SqliteNoteRepository::open(&path).unwrap();
         let mode: String = repo.conn.pragma_query_one(None, "journal_mode").unwrap();
@@ -671,21 +685,38 @@ mod tests {
 
     #[test]
     fn soft_delete_restore_and_purge_update_search_results() {
-        let (repo, note) = repo_with_note("주간회의록", StickyColor::Sky);
+        let created = NOW;
+        let deleted = NOW + time::Duration::seconds(1);
+        let restored = NOW + time::Duration::seconds(2);
+        let repo = SqliteNoteRepository::open_in_memory().unwrap();
+        let note = Note::new("주간회의록", StickyColor::Sky, created);
+        repo.create(&note).unwrap();
         let id = note.id;
-        repo.soft_delete(id, NOW).unwrap();
+        repo.soft_delete(id, deleted).unwrap();
         assert_eq!(search(&repo, "회의록"), Vec::<Note>::new());
-        let deleted = repo.get(id).unwrap().unwrap();
-        assert_eq!(deleted.deleted_at, Some(NOW));
-        assert!(!deleted.is_open);
+        let deleted_note = repo.get(id).unwrap().unwrap();
+        assert_eq!(deleted_note.deleted_at, Some(deleted));
+        assert_eq!(deleted_note.updated_at, deleted);
+        assert!(!deleted_note.is_open);
         let filter = NoteFilter {
             include_deleted: true,
             search: "회의록".into(),
             ..NoteFilter::default()
         };
-        assert_eq!(repo.list(&filter).unwrap(), [deleted]);
-        assert_eq!(repo.restore(id, NOW).unwrap(), note);
-        assert_eq!(search(&repo, "회의록"), [note]);
+        assert_eq!(repo.list(&filter).unwrap(), [deleted_note]);
+        let restored_note = repo.restore(id, restored).unwrap();
+        assert_eq!(restored_note.deleted_at, None);
+        assert!(restored_note.is_open);
+        assert_eq!(restored_note.updated_at, restored);
+        assert_eq!(restored_note.created_at, created);
+        assert_eq!(
+            restored_note,
+            Note {
+                updated_at: restored,
+                ..note
+            }
+        );
+        assert_eq!(search(&repo, "회의록"), [restored_note]);
         repo.purge(id).unwrap();
         assert_eq!(repo.get(id).unwrap(), None);
         let count: i64 = repo
@@ -748,16 +779,21 @@ mod tests {
 
     #[test]
     fn missing_notes_return_the_requested_id() {
-        let repo = SqliteNoteRepository::open_in_memory().unwrap();
-        let id = NoteId::new();
-        for result in [
-            repo.update(id, &NotePatch::default(), NOW).map(drop),
-            repo.soft_delete(id, NOW),
-            repo.restore(id, NOW).map(drop),
-            repo.purge(id),
-        ] {
-            assert!(matches!(result, Err(StorageError::NoteNotFound(found)) if found == id));
-        }
+        let (repo, protected) = repo_with_note("보존할 메모", StickyColor::Mint);
+        let missing = NoteId::new();
+        let later = NOW + time::Duration::seconds(1);
+        let patch = NotePatch {
+            body: Some("수정".into()),
+            ..NotePatch::default()
+        };
+        let assert_missing = |result: Result<(), StorageError>| {
+            assert!(matches!(result, Err(StorageError::NoteNotFound(id)) if id == missing));
+            assert_eq!(repo.get(protected.id).unwrap().as_ref(), Some(&protected));
+        };
+        assert_missing(repo.update(missing, &patch, later).map(drop));
+        assert_missing(repo.soft_delete(missing, later));
+        assert_missing(repo.restore(missing, later).map(drop));
+        assert_missing(repo.purge(missing));
     }
 
     #[test]
@@ -794,11 +830,21 @@ mod tests {
     #[test]
     fn filters_combine_and_order_by_time_then_id() {
         let repo = SqliteNoteRepository::open_in_memory().unwrap();
-        let mut first = Note::new("회의록", StickyColor::Mint, NOW);
-        first.id = "00000000-0000-7000-8000-000000000001".parse().unwrap();
-        let mut second = Note::new("회의록", StickyColor::Mint, NOW);
+        let first = Note::with_id(
+            "00000000-0000-7000-8000-000000000002".parse().unwrap(),
+            "회의록",
+            StickyColor::Mint,
+            NOW,
+        );
+        let mut second = Note::with_id(
+            "00000000-0000-7000-8000-000000000003".parse().unwrap(),
+            "회의록",
+            StickyColor::Mint,
+            NOW,
+        );
         second.is_open = false;
-        let third = Note::new(
+        let third = Note::with_id(
+            "00000000-0000-7000-8000-000000000001".parse().unwrap(),
             "회의록",
             StickyColor::Sky,
             NOW + time::Duration::nanoseconds(1),
@@ -904,6 +950,28 @@ mod tests {
         assert_eq!(search(&repo, "abc\0"), Vec::<Note>::new());
         repo.soft_delete(note.id, NOW).unwrap();
         assert_eq!(search(&repo, "\0"), Vec::<Note>::new());
+    }
+
+    #[test]
+    fn failed_update_statement_preserves_note_and_fts_index() {
+        let (repo, note) = repo_with_note("original", StickyColor::Mint);
+        repo.conn
+            .execute_batch(
+                "CREATE TRIGGER fail_update BEFORE UPDATE ON notes
+                 BEGIN SELECT RAISE(ABORT, 'write failed'); END;",
+            )
+            .unwrap();
+        let patch = NotePatch {
+            body: Some("replacement".into()),
+            ..NotePatch::default()
+        };
+        assert!(matches!(
+            repo.update(note.id, &patch, NOW + time::Duration::seconds(1)),
+            Err(StorageError::Sqlite(_))
+        ));
+        assert_eq!(repo.get(note.id).unwrap().as_ref(), Some(&note));
+        assert_eq!(search(&repo, "original"), [note]);
+        assert_eq!(search(&repo, "replacement"), Vec::<Note>::new());
     }
 
     #[test]

@@ -103,11 +103,13 @@ fn has_portable_marker(dir: &Path) -> io::Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use tempfile::TempDir;
+
     use super::*;
 
     #[test]
     fn portable_overrides_environment_and_standard() {
-        let dir = crate::test_temp_dir::TestTempDir::new();
+        let dir = TempDir::new().unwrap();
         let exe = dir.path();
         let resolve = |flag, env| {
             resolve_data_paths_with(flag, Ok(exe.join("app")), env, Some(Path::new("standard")))
