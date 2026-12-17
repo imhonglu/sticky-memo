@@ -91,6 +91,27 @@ fn png_renders_and_delete_button_removes_file(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn deleting_one_image_keeps_the_file_referenced_with_different_case(cx: &mut TestAppContext) {
+    let app = Fixture::open(
+        "![첫째](sticky-attachment://photo.png)\n![둘째](sticky-attachment://PHOTO.png)\n",
+        cx,
+    );
+    let dir = app.data_dir.join("attachments").join(app.id.to_string());
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("photo.png");
+    fs::write(&path, PNG).unwrap();
+
+    app.interact(cx, |window, cx| window.click(("delete-image", 0_usize), cx));
+    app.assert_saved(cx, "![둘째](sticky-attachment://PHOTO.png)\n");
+    assert!(matches!(
+        app.blocks(cx).as_slice(),
+        [MarkdownBlock::Image { alt, src }, MarkdownBlock::Paragraph { text }]
+            if alt == "둘째" && src == "sticky-attachment://PHOTO.png" && text.is_empty()
+    ));
+    assert_eq!(fs::read(path).unwrap(), PNG);
+}
+
+#[gpui_kit::test]
 fn bmp_is_removed_by_backspace_in_following_paragraph(cx: &mut TestAppContext) {
     let app = Fixture::open("", cx);
     cx.write_to_clipboard(ClipboardItem::from(image(ImageFormat::Bmp, BMP)));

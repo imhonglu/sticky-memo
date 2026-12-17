@@ -109,6 +109,38 @@ fn attachment_dir(data_dir: &Path, note_id: NoteId) -> PathBuf {
     data_dir.join("attachments").join(note_id.to_string())
 }
 
+#[cfg(target_os = "windows")]
+fn is_link(file_type: fs::FileType) -> bool {
+    use std::os::windows::fs::FileTypeExt as _;
+
+    file_type.is_symlink() || file_type.is_symlink_dir()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_link(file_type: fs::FileType) -> bool {
+    file_type.is_symlink()
+}
+
+fn reject_symlink_under(data_dir: &Path, target: &Path) -> Result<(), AttachmentError> {
+    let relative = target
+        .strip_prefix(data_dir)
+        .map_err(|_| AttachmentError::InvalidReference)?;
+    let mut path = data_dir.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return Err(AttachmentError::InvalidReference);
+        };
+        path.push(name);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if is_link(meta.file_type()) => return Err(AttachmentError::InvalidReference),
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
+}
+
 /// 이미지를 메모별 디렉터리에 원자적으로 저장하고 본문에 넣을 첨부 URI를 반환합니다.
 ///
 /// 선언한 형식과 헤더가 다르면 실제 시그니처에 맞는 확장자를 사용합니다.
@@ -117,7 +149,8 @@ fn attachment_dir(data_dir: &Path, note_id: NoteId) -> PathBuf {
 ///
 /// 빈 데이터는 [`AttachmentError::Empty`], [`MAX_ATTACHMENT_BYTES`]를 넘으면
 /// [`AttachmentError::TooLarge`], 형식을 판별할 수 없으면 [`AttachmentError::InvalidImageData`]를
-/// 반환합니다. 디렉터리 생성이나 파일 저장에 실패하면 [`AttachmentError::Io`]를 반환합니다.
+/// 반환합니다. 데이터 디렉터리 아래 첨부 경로에 심볼릭 링크가 있으면
+/// [`AttachmentError::InvalidReference`], 경로 확인이나 저장에 실패하면 [`AttachmentError::Io`]를 반환합니다.
 pub fn save_note_attachment(
     data_dir: &Path,
     note_id: NoteId,
@@ -140,9 +173,12 @@ pub fn save_note_attachment(
     };
 
     let dir = attachment_dir(data_dir, note_id);
+    reject_symlink_under(data_dir, &dir)?;
     fs::create_dir_all(&dir)?;
     let filename = format!("{}.{}", NoteId::new().as_uuid(), format.extension());
-    write_attachment(&dir.join(&filename), bytes)?;
+    let target = dir.join(&filename);
+    reject_symlink_under(data_dir, &target)?;
+    write_attachment(&target, bytes)?;
     Ok(format!("{ATTACHMENT_URI_PREFIX}{filename}"))
 }
 
@@ -204,14 +240,31 @@ pub fn resolve_note_attachment_path(
     Some(attachment_dir(data_dir, note_id).join(filename))
 }
 
+/// 메모의 첨부 URI가 실제로 존재하는 일반 파일을 가리킬 때만 로컬 경로를 반환합니다.
+///
+/// [`resolve_note_attachment_path`]로 URI를 검증한 뒤 데이터 디렉터리 아래부터 파일까지
+/// 각 경로를 확인합니다. 심볼릭 링크가 있거나 파일 정보를 읽을 수 없으면 `None`을 반환합니다.
+pub fn resolve_local_note_attachment_path(
+    data_dir: &Path,
+    note_id: NoteId,
+    src: &str,
+) -> Option<PathBuf> {
+    let path = resolve_note_attachment_path(data_dir, note_id, src)?;
+    reject_symlink_under(data_dir, &path).ok()?;
+    fs::symlink_metadata(&path)
+        .is_ok_and(|meta| meta.is_file())
+        .then_some(path)
+}
+
 /// 첨부 파일을 삭제하고 메모별 디렉터리가 비면 함께 정리합니다.
 ///
 /// 파일을 삭제하면 `true`, 이미 없으면 `false`를 반환합니다.
 ///
 /// # Errors
 ///
-/// URI가 유효하지 않으면 [`AttachmentError::InvalidReference`]를 반환합니다.
-/// 파일이 없을 때를 제외하고 삭제에 실패하면 [`AttachmentError::Io`]를 반환합니다.
+/// URI가 유효하지 않거나 데이터 디렉터리 아래 첨부 경로에 심볼릭 링크가 있으면
+/// [`AttachmentError::InvalidReference`]를 반환합니다. 파일이 없을 때를 제외하고
+/// 경로 확인이나 삭제에 실패하면 [`AttachmentError::Io`]를 반환합니다.
 pub fn delete_note_attachment(
     data_dir: &Path,
     note_id: NoteId,
@@ -219,6 +272,7 @@ pub fn delete_note_attachment(
 ) -> Result<bool, AttachmentError> {
     let path = resolve_note_attachment_path(data_dir, note_id, src)
         .ok_or(AttachmentError::InvalidReference)?;
+    reject_symlink_under(data_dir, &path)?;
     match fs::remove_file(&path) {
         Ok(()) => {
             if let Some(dir) = path.parent() {
@@ -235,9 +289,12 @@ pub fn delete_note_attachment(
 ///
 /// # Errors
 ///
-/// 경로가 없을 때를 제외하고 삭제에 실패하면 [`AttachmentError::Io`]를 반환합니다.
+/// 데이터 디렉터리 아래 첨부 디렉터리 경로에 심볼릭 링크가 있으면 [`AttachmentError::InvalidReference`]를
+/// 반환합니다. 경로가 없을 때를 제외하고 경로 확인이나 삭제에 실패하면 [`AttachmentError::Io`]를 반환합니다.
 pub fn purge_note_attachments(data_dir: &Path, note_id: NoteId) -> Result<(), AttachmentError> {
-    match fs::remove_dir_all(attachment_dir(data_dir, note_id)) {
+    let dir = attachment_dir(data_dir, note_id);
+    reject_symlink_under(data_dir, &dir)?;
+    match fs::remove_dir_all(&dir) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(err.into()),
@@ -246,6 +303,9 @@ pub fn purge_note_attachments(data_dir: &Path, note_id: NoteId) -> Result<(), At
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+
     use super::*;
     use crate::test_temp_dir::TestTempDir;
 
@@ -279,6 +339,10 @@ mod tests {
             assert_eq!(ext, extension);
             let path = resolve_note_attachment_path(data.path(), id, &src).unwrap();
             assert_eq!(path, dir.join(filename));
+            assert_eq!(
+                resolve_local_note_attachment_path(data.path(), id, &src).as_ref(),
+                Some(&path)
+            );
             assert_eq!(fs::read(path).unwrap(), bytes);
         }
         assert_eq!(fs::read_dir(dir).unwrap().count(), cases.len());
@@ -423,6 +487,103 @@ mod tests {
             Err(AttachmentError::InvalidReference)
         ));
         assert_eq!(fs::read(protected).unwrap(), PNG);
+    }
+
+    #[test]
+    fn local_attachment_requires_an_existing_regular_file() {
+        let data = TestTempDir::new();
+        let id = NoteId::new();
+        let src = "sticky-attachment://photo.png";
+        let path = resolve_note_attachment_path(data.path(), id, src).unwrap();
+        assert_eq!(
+            resolve_local_note_attachment_path(data.path(), id, src),
+            None
+        );
+        fs::create_dir_all(path).unwrap();
+        assert_eq!(
+            resolve_local_note_attachment_path(data.path(), id, src),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_attachment_directories_cannot_access_external_files() {
+        for link_root in [true, false] {
+            let data = TestTempDir::new();
+            let outside = TestTempDir::new();
+            let id = NoteId::new();
+            let root = data.path().join("attachments");
+            let external_dir = if link_root {
+                symlink(outside.path(), &root).unwrap();
+                outside.path().join(id.to_string())
+            } else {
+                fs::create_dir(&root).unwrap();
+                symlink(outside.path(), root.join(id.to_string())).unwrap();
+                outside.path().to_path_buf()
+            };
+            assert!(matches!(
+                save_note_attachment(data.path(), id, AttachmentFormat::Png, PNG),
+                Err(AttachmentError::InvalidReference)
+            ));
+            assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+
+            fs::create_dir_all(&external_dir).unwrap();
+            let original = external_dir.join("photo.png");
+            fs::write(&original, PNG).unwrap();
+            let src = "sticky-attachment://photo.png";
+            assert_eq!(
+                resolve_local_note_attachment_path(data.path(), id, src),
+                None
+            );
+            assert!(matches!(
+                delete_note_attachment(data.path(), id, src),
+                Err(AttachmentError::InvalidReference)
+            ));
+            assert_eq!(fs::read(&original).unwrap(), PNG);
+            assert!(matches!(
+                purge_note_attachments(data.path(), id),
+                Err(AttachmentError::InvalidReference)
+            ));
+            assert!(external_dir.is_dir());
+            assert_eq!(fs::read(original).unwrap(), PNG);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_attachment_file_cannot_be_displayed_or_deleted() {
+        let data = TestTempDir::new();
+        let outside = TestTempDir::new();
+        let id = NoteId::new();
+        let src = "sticky-attachment://photo.png";
+        let original = outside.path().join("original.png");
+        fs::write(&original, PNG).unwrap();
+        fs::create_dir_all(attachment_dir(data.path(), id)).unwrap();
+        let link = resolve_note_attachment_path(data.path(), id, src).unwrap();
+        symlink(&original, &link).unwrap();
+        assert_eq!(
+            resolve_local_note_attachment_path(data.path(), id, src),
+            None
+        );
+        assert!(matches!(
+            delete_note_attachment(data.path(), id, src),
+            Err(AttachmentError::InvalidReference)
+        ));
+        assert!(link.is_symlink());
+        assert_eq!(fs::read(original).unwrap(), PNG);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn metadata_errors_other_than_not_found_stop_path_validation() {
+        let data = TestTempDir::new();
+        fs::write(data.path().join("attachments"), PNG).unwrap();
+        let dir = attachment_dir(data.path(), NoteId::new());
+        assert!(matches!(
+            reject_symlink_under(data.path(), &dir),
+            Err(AttachmentError::Io(err)) if err.kind() == io::ErrorKind::NotADirectory
+        ));
     }
 
     #[test]

@@ -1,7 +1,5 @@
 //! 클립보드 이미지를 메모에 첨부하고 현재 메모의 로컬 이미지만 표시합니다.
 
-use std::path::{Path, PathBuf};
-
 use gpui_kit::{
     AnyElement, AssetSource as _, ClipboardEntry, ClipboardItem, ImageFormat, Window,
     assets::{IconName, icon_assets},
@@ -14,9 +12,10 @@ use gpui_kit::{
     px,
 };
 
-use sticky_memo_domain::{MarkdownBlock, NoteId};
+use sticky_memo_domain::MarkdownBlock;
 use sticky_memo_storage::{
-    AttachmentFormat, delete_note_attachment, resolve_note_attachment_path, save_note_attachment,
+    AttachmentFormat, delete_note_attachment, resolve_local_note_attachment_path,
+    save_note_attachment,
 };
 
 use super::{StickyNoteView, save::SaveScope};
@@ -48,17 +47,12 @@ fn clipboard_image(item: &ClipboardItem) -> Option<(AttachmentFormat, Vec<u8>)> 
     Some((format, image.bytes().to_vec()))
 }
 
-fn local_image_path(data_dir: &Path, id: NoteId, src: &str) -> Option<PathBuf> {
-    let path = resolve_note_attachment_path(data_dir, id, src)?;
-    // 저장소의 URI 검증은 파일시스템을 조회하지 않으므로 첨부 경로의 링크도 거릅니다.
-    if path
-        .ancestors()
-        .take_while(|p| *p != data_dir)
-        .any(Path::is_symlink)
-    {
-        return None;
-    }
-    path.is_file().then_some(path)
+fn body_references_attachment(body: &str, src: &str) -> bool {
+    !src.is_empty()
+        && body
+            .as_bytes()
+            .windows(src.len())
+            .any(|w| w.eq_ignore_ascii_case(src.as_bytes()))
 }
 
 impl StickyNoteView {
@@ -124,7 +118,7 @@ impl StickyNoteView {
             .store
             .read(cx)
             .attachment_data_dir()
-            .and_then(|dir| local_image_path(dir, self.note_id, src));
+            .and_then(|dir| resolve_local_note_attachment_path(dir, self.note_id, src));
         let fallback = || {
             let icon = AttachmentIcons
                 .load(&IconName::ImageOff.path())
@@ -207,12 +201,12 @@ impl StickyNoteView {
         // 창 추적이 끝나면 저장을 건너뛰고도 성공을 반환하므로 실제 저장된 본문과 대조합니다.
         let body = self.current_body(cx);
         let store = self.store.read(cx);
-        if !body.contains(src)
+        if !body_references_attachment(&body, src)
             && store
                 .note(self.note_id)
                 .is_some_and(|note| note.body == body)
             && let Some(dir) = store.attachment_data_dir()
-            && local_image_path(dir, self.note_id, src).is_some()
+            && resolve_local_note_attachment_path(dir, self.note_id, src).is_some()
             && let Err(error) = delete_note_attachment(dir, self.note_id, src)
         {
             tracing::warn!(id = %self.note_id, ?error, "사용하지 않는 첨부 파일을 삭제하지 못했습니다.");
@@ -228,6 +222,22 @@ mod tests {
 
     fn image(format: ImageFormat) -> ClipboardEntry {
         Image::from_bytes(format, vec![1, 2, 3]).into()
+    }
+
+    #[test]
+    fn attachment_references_ignore_ascii_case_in_korean_text() {
+        let src = "sticky-attachment://photo.png";
+        let body = "앞\n![사진](sticky-attachment://PHOTO.png)\n뒤";
+        assert!(body_references_attachment(body, src));
+        assert!(body_references_attachment(
+            src,
+            "sticky-attachment://PHOTO.png"
+        ));
+        assert!(!body_references_attachment(body, ""));
+        assert!(!body_references_attachment(
+            body,
+            "sticky-attachment://other.png"
+        ));
     }
 
     #[test]
