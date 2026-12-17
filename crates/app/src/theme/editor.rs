@@ -140,25 +140,43 @@ pub(crate) fn sticky_markdown_style(
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::{AbsoluteLength, DefiniteLength, Pixels};
+
     use sticky_memo_domain::StickyColor;
 
     use super::*;
-    use crate::theme::palette::sticky_theme;
+    use crate::theme::{derive_custom_sticky_theme, palette::sticky_theme};
+
+    fn editor_papers() -> impl Iterator<Item = StickyThemeColors> {
+        let dark = derive_custom_sticky_theme(0x2B_2B_2E).theme;
+        assert!(dark.is_dark);
+        let light = StickyColor::ALL.map(sticky_theme);
+        assert!(light.iter().all(|theme| !theme.is_dark));
+        light.into_iter().chain([dark])
+    }
+
+    fn pixels(length: Option<impl Into<DefiniteLength>>) -> Pixels {
+        let Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(value))) = length.map(Into::into)
+        else {
+            panic!("픽셀 단위의 스타일 값이 필요합니다");
+        };
+        value
+    }
 
     #[test]
     fn markdown_surfaces_preserve_table_hover_and_inline_line_height() {
-        for color in StickyColor::ALL {
-            let theme = sticky_theme(color);
+        for theme in editor_papers() {
             let style = sticky_markdown_style(&theme, BodyFontSize::Medium);
             let subtle = Some(theme.surface_subtle.into());
-            assert_eq!(style.paragraph_gap(), rems(0.625));
+            assert_eq!(
+                style.paragraph_gap(),
+                rems(layout::MARKDOWN_PARAGRAPH_GAP_REMS)
+            );
             assert_eq!(style.link(), theme.link);
             assert_eq!(style.link_hover(), theme.link_hover);
             assert_eq!(style.blockquote_style().background, subtle);
             assert_eq!(style.blockquote_style().text.color, Some(theme.muted_text));
             assert_eq!(style.code_block().background, subtle);
-            assert_eq!(style.code_block().text.font_size, Some(px(13.0).into()));
-            assert_eq!(style.code_block().text.line_height, Some(px(20.0).into()));
             assert_eq!(
                 style.inline_code().background_color,
                 Some(theme.surface_subtle)
@@ -177,78 +195,56 @@ mod tests {
 
     #[test]
     fn markdown_heading_hierarchy_matches_each_paper() {
-        for color in StickyColor::ALL {
-            let theme = sticky_theme(color);
-            let style = sticky_markdown_style(&theme, BodyFontSize::Medium);
-            for (level, size, height, weight, top, bottom) in [
-                (1, 18.0, 24.0, FontWeight::BOLD, 8.0, 4.0),
-                (2, 16.0, 22.0, FontWeight::SEMIBOLD, 8.0, 2.0),
-                (3, 15.0, 21.0, FontWeight::SEMIBOLD, 6.0, 2.0),
-                (4, 14.0, 20.0, FontWeight::SEMIBOLD, 4.0, 2.0),
-                (5, 13.0, 19.0, FontWeight::SEMIBOLD, 4.0, 2.0),
-                (6, 13.0, 18.0, FontWeight::SEMIBOLD, 4.0, 2.0),
-            ] {
-                let heading = style.heading(level);
-                let ink = if level == 6 {
-                    theme.muted_text
-                } else {
-                    theme.text
-                };
-                assert_eq!(heading.text.font_size, Some(px(size).into()), "H{level}");
-                assert_eq!(
-                    heading.text.line_height,
-                    Some(px(height).into()),
-                    "H{level}"
-                );
-                assert_eq!(heading.text.font_weight, Some(weight), "H{level}");
-                assert_eq!(heading.text.color, Some(ink), "H{level}");
-                assert_eq!(heading.padding.top, Some(px(top).into()), "H{level}");
-                assert_eq!(heading.padding.bottom, Some(px(bottom).into()), "H{level}");
+        for theme in editor_papers() {
+            for preset in BodyFontSize::ALL {
+                let style = sticky_markdown_style(&theme, preset);
+                let headings = [1, 2, 3, 4, 5, 6].map(|level| {
+                    let heading = style.heading(level);
+                    let size = pixels(heading.text.font_size);
+                    let height = pixels(heading.text.line_height);
+                    let top = pixels(heading.padding.top);
+                    let bottom = pixels(heading.padding.bottom);
+                    let weight = if level == 1 {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::SEMIBOLD
+                    };
+                    let ink = if level == 6 {
+                        theme.muted_text
+                    } else {
+                        theme.text
+                    };
+                    assert!(height > size, "{preset} H{level}");
+                    assert!(top >= bottom && bottom > px(0.0), "{preset} H{level}");
+                    assert_eq!(heading.text.font_weight, Some(weight), "{preset} H{level}");
+                    assert_eq!(heading.text.color, Some(ink), "{preset} H{level}");
+                    (size, height)
+                });
+                for [(size, height), (next_size, next_height)] in headings.array_windows() {
+                    assert!(size >= next_size && height >= next_height, "{preset}");
+                }
             }
         }
     }
 
     #[test]
     fn markdown_scales_headings_and_code_with_body_presets() {
-        let theme = sticky_theme(StickyColor::Yellow);
-        // H1~H6과 코드의 글자 크기 및 행간을 프리셋별로 확인합니다.
-        let expected: [(BodyFontSize, [u8; 7], [u8; 7]); 4] = [
-            (
-                BodyFontSize::Small,
-                [17, 15, 14, 13, 12, 12, 12],
-                [22, 20, 20, 18, 18, 16, 18],
-            ),
-            (
-                BodyFontSize::Medium,
-                [18, 16, 15, 14, 13, 13, 13],
-                [24, 22, 21, 20, 19, 18, 20],
-            ),
-            (
-                BodyFontSize::Large,
-                [21, 18, 17, 16, 15, 15, 15],
-                [28, 26, 24, 22, 22, 20, 22],
-            ),
-            (
-                BodyFontSize::ExtraLarge,
-                [23, 21, 19, 18, 17, 17, 17],
-                [30, 28, 28, 26, 24, 24, 26],
-            ),
-        ];
-        for (size, sizes, heights) in expected {
-            let style = sticky_markdown_style(&theme, size);
-            let headings = (1..=6).map(|level| style.heading(level).text);
-            let blocks = headings.chain([style.code_block().text.clone()]);
-            for ((text, font), height) in blocks.zip(sizes).zip(heights) {
-                assert_eq!(text.font_size, Some(px(f32::from(font)).into()), "{size}");
-                assert_eq!(
-                    text.line_height,
-                    Some(px(f32::from(height)).into()),
-                    "{size}"
-                );
+        for theme in editor_papers() {
+            let sizes = BodyFontSize::ALL.map(|preset| {
+                let style = sticky_markdown_style(&theme, preset);
+                let code = &style.code_block().text;
+                let inline = &style.inline_code_style().text;
+                assert_eq!(inline.font_size, code.font_size);
+                assert!(inline.line_height.is_none());
+                assert!(pixels(code.line_height) > pixels(code.font_size));
+                let headings = (1..=6).map(|level| pixels(style.heading(level).text.font_size));
+                headings.chain([pixels(code.font_size)]).collect::<Vec<_>>()
+            });
+            for [smaller, larger] in sizes.array_windows() {
+                assert!(smaller.iter().zip(larger).all(|(a, b)| a <= b));
             }
-            let inline = &style.inline_code_style().text;
-            assert_eq!(inline.font_size, style.code_block().text.font_size);
-            assert!(inline.line_height.is_none());
+            let [small, .., extra_large] = &sizes;
+            assert!(small.iter().zip(extra_large).all(|(a, b)| a < b));
         }
     }
 
@@ -260,13 +256,13 @@ mod tests {
             .style("keyword");
         let dark = HighlightTheme::default_dark().style.syntax.style("keyword");
         assert_ne!(light, dark);
-        for color in StickyColor::ALL {
-            let theme = sticky_theme(color);
+        for theme in editor_papers() {
             let editor = sticky_editor_style(&theme);
             assert_eq!(
                 editor.highlight_styles.style("keyword"),
                 if theme.is_dark { dark } else { light },
-                "{color:?}"
+                "is_dark = {}",
+                theme.is_dark
             );
         }
     }

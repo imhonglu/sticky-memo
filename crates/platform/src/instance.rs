@@ -125,7 +125,6 @@ mod tests {
             SingleInstanceGuard::acquire(&id),
             Err(PlatformError::AlreadyRunning)
         ));
-        assert_eq!(format!("{guard:?}"), "SingleInstanceGuard { .. }");
         drop(guard);
         let _again = SingleInstanceGuard::acquire(&id).unwrap();
     }

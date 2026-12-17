@@ -208,11 +208,19 @@ mod tests {
 
     #[test]
     fn verification_stops_after_two_errors() {
-        let mut results = [Err(5), Err(1400)].into_iter();
-        assert!(matches!(
-            verify_topmost(false, || results.next().unwrap()),
-            TopmostApplyOutcome::Unverified { reason } if reason.contains("1400")
-        ));
+        let mut results = [Err(5), Err(1400), Ok(true)].into_iter();
+        let mut calls = 0;
+        let outcome = verify_topmost(false, || {
+            calls += 1;
+            results.next().unwrap()
+        });
+        assert_eq!(calls, 2);
+        let TopmostApplyOutcome::Unverified { reason } = outcome else {
+            panic!("expected Unverified, got {outcome:?}");
+        };
+        let codes: Vec<_> = reason.split(|c: char| !c.is_ascii_digit()).collect();
+        assert!(codes.contains(&"5"), "{reason}");
+        assert!(codes.contains(&"1400"), "{reason}");
     }
 
     #[cfg(target_os = "windows")]
