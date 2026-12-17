@@ -18,8 +18,6 @@ mod paths;
 mod recovery;
 mod repository;
 mod sqlite;
-#[cfg(test)]
-mod test_temp_dir;
 
 pub use attachments::{
     ATTACHMENT_URI_PREFIX, AttachmentError, AttachmentFormat, MAX_ATTACHMENT_BYTES,
