@@ -116,9 +116,9 @@ jobs:
           ## 설치 및 검증
 
           1. ZIP을 내려받은 폴더에서 PowerShell로 `Get-FileHash -Algorithm SHA256 -Path "ZIP_NAME"`을 실행하고 결과를 `SHA256SUMS.txt`와 비교합니다.
-             선택 사항으로 GitHub CLI에서 `gh attestation verify "ZIP_NAME" --repo imhonglu/sticky-memo`를 실행해 GitHub 빌드 출처 증명을 확인할 수 있습니다.
-          2. 해시가 일치하고 출처를 확인한 뒤 압축을 풀고 `sticky-memo.exe`를 실행합니다. `.portable`을 삭제하면 설치형 기본 경로를 사용합니다.
-          3. 현재 프리릴리스 빌드는 Windows 코드 서명이 적용되지 않아 SmartScreen 경고가 표시될 수 있습니다. 공식 GitHub Release에서 내려받아 SHA-256 체크섬과 빌드 출처 증명을 확인한 뒤 신뢰할 때만 **추가 정보 → 실행**을 선택하세요.
+             이어서 GitHub CLI에서 `gh attestation verify "ZIP_NAME" --repo imhonglu/sticky-memo`를 실행해 빌드 출처 증명을 검증합니다.
+          2. 두 검증이 모두 성공한 경우에만 압축을 풀고 `sticky-memo.exe`를 실행합니다. `.portable`을 삭제하고 별도 실행 옵션·환경 변수를 주지 않으면 설치형 기본 경로를 사용합니다.
+          3. 현재 미서명 빌드는 Windows 코드 서명이 적용되지 않아 SmartScreen 경고가 표시될 수 있습니다. 공식 GitHub Release에서 내려받아 SHA-256 체크섬과 빌드 출처 증명을 확인한 뒤 신뢰할 때만 **추가 정보 → 실행**을 선택하세요.
           '@
           Add-Content dist/RELEASE_NOTES.md ($guide.Replace('ZIP_NAME', $zipName)) -Encoding utf8NoBOM
 

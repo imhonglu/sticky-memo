@@ -204,7 +204,7 @@ impl<R: NoteRepository> NoteCatalog<R> {
 
 fn welcome_markdown() -> String {
     format!(
-        "# Sticky Memo\n\n- [ ] 새 메모 ({})\n- [ ] 미리보기 ({})에서 체크박스 클릭\n- [ ] 상단 고정 ({})으로 화면 위에 유지\n- [x] 자동 저장 켜짐",
+        "# Sticky Memo\n\n- [ ] 새 메모 ({})\n- [ ] 체크박스를 클릭해 완료 상태 전환 · 원문 전환 ({})\n- [ ] 상단 고정 ({})으로 화면 위에 유지\n- [x] 자동 저장 켜짐",
         LocalShortcut::NewNote.label(),
         LocalShortcut::TogglePreview.label(),
         LocalShortcut::ToggleAlwaysOnTop.label(),
@@ -599,13 +599,20 @@ mod tests {
         let id = note.id;
         assert!(note.is_open);
         assert!(note.body.contains(&LocalShortcut::NewNote.label()));
-        assert!(note.body.contains(&LocalShortcut::TogglePreview.label()));
+        assert_eq!(note.body.lines().next(), Some("# Sticky Memo"));
+        assert!(!note.body.contains("미리보기"));
+        assert!(note.body.contains(&format!(
+            "원문 전환 ({})",
+            LocalShortcut::TogglePreview.label()
+        )));
         assert!(note.body.contains(&format!(
             "상단 고정 ({})으로 화면 위에 유지",
             LocalShortcut::ToggleAlwaysOnTop.label()
         )));
         assert!(note.body.contains("자동 저장 켜짐"));
-        assert_eq!(note.checklist_stats().completed, 1);
+        let stats = note.checklist_stats();
+        assert_eq!(stats.total, 4);
+        assert_eq!(stats.completed, 1);
         assert!(!catalog.seed_welcome()?);
         catalog.soft_delete(id)?;
         assert!(!catalog.seed_welcome()?);
