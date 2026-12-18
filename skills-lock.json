@@ -15,8 +15,8 @@
       "sourceType": "github"
     },
     "code-review": {
-      "commit": "97868ac7a99623fd570fd5302f22a1056fd4c51d",
-      "computedHash": "312ffc9860a4e92306849e761432156c4fb0784924e6495835015dfe8c558c5d",
+      "commit": "4842144845eea280bf6195f7710f116afa9ac2ec",
+      "computedHash": "617a76fa5297066f63fe2caeaa95dd090c2f8423596c097e1d956132dd36752f",
       "skillPath": "skills/code-review/SKILL.md",
       "source": "imhonglu/agent-skills",
       "sourceType": "github"
@@ -50,8 +50,8 @@
       "sourceType": "github"
     },
     "testing": {
-      "commit": "97868ac7a99623fd570fd5302f22a1056fd4c51d",
-      "computedHash": "9ef27438b4eed587dce05775b1fe024e77b19974da786f58d9794f28f176247a",
+      "commit": "4842144845eea280bf6195f7710f116afa9ac2ec",
+      "computedHash": "a67b90daf20dc79161ebfb57593faef4fcdfee30d5f63274d579e8a360bfa956",
       "skillPath": "skills/testing/SKILL.md",
       "source": "imhonglu/agent-skills",
       "sourceType": "github"
