@@ -94,7 +94,7 @@ jobs:
 
       # mise.lock에 필요한 항목이 없으면 설치를 중단해 도구 버전 변경을 방지합니다.
       # https://mise.jdx.dev/dev-tools/mise-lock.html
-      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
 
           # 도구 설치 시간을 줄이기 위해 문서 검사와 전체 검사에 필요한 도구만 지정합니다.
@@ -156,7 +156,7 @@ jobs:
 
       # 공통 검사는 Windows에서 한 번 실행하므로 macOS에서는 Rust 검사에 필요한 도구만 설치합니다.
       # https://github.com/jdx/mise-action#usage
-      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: --locked rust cargo-nextest
         env:
