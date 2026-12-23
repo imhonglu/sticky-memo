@@ -23,7 +23,7 @@ global-hotkey = "0.11.0"
 # Linux X11·WASM 기본 피처를 제외하고 데스크톱 UI에 필요한 gpui-pre·component·assets만 활성화합니다.
 # Xcode 없는 macOS 빌드에는 gpui-pre가 활성화하는 runtime_shaders를 사용합니다.
 # https://docs.rs/crate/gpui-kit/0.13.0/source/Cargo.toml
-gpui-kit = { version = "0.13.0", default-features = false, features = [
+gpui-kit = { version = "1.0.0", default-features = false, features = [
   "gpui-pre",
   "component",
   "assets",
