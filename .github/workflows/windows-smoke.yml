@@ -47,7 +47,7 @@ jobs:
 
       # mise.lock에 필요한 항목이 없으면 설치를 중단해 도구 버전 변경을 방지합니다.
       # https://mise.jdx.dev/dev-tools/mise-lock.html
-      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           # 스모크 빌드에는 Rust만 필요하므로 캐시가 없어도 품질 도구 6종을 설치하지 않습니다.
           # https://github.com/jdx/mise-action#usage
