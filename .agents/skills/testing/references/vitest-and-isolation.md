@@ -7,7 +7,7 @@
 - Vitest 5 Builder의 `test.extend`에서 픽스처 함수의 두 번째 인자로 받는 `onCleanup`은 픽스처당 한 번만 호출할 수 있습니다.
 - 자원이 여럿이면 [AsyncDisposableStack](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AsyncDisposableStack)에 모아 `onCleanup`에 스택 해제를 한 번만 등록합니다.
 - **Vitest 5.1**에서는 준비 함수가 값을 반환하기 전에 실패하면 `onCleanup`이 실행되지 않을 수 있습니다.
-- 실패 경로의 `catch`에서 `await stack.disposeAsync()`로 직접 해제한 뒤 오류를 다시 던집니다. 종료 훅이 비운 스택을 다시 해제해도 안전합니다.
+- 준비 실패 시 `catch`에서 `await stack.disposeAsync()`로 직접 해제한 뒤 준비 오류를 다시 던집니다. 해제까지 실패하면 `new SuppressedError(cleanupError, setupError)`로 두 오류를 보존하고 동시 실패 사례에서 원래 준비 오류가 `.suppressed`에 남는지 확인합니다. 종료 훅이 비운 스택을 다시 해제해도 안전합니다.
 
 [테스트 컨텍스트와 픽스처](https://vitest.dev/guide/test-context) · [정리 훅](https://vitest.dev/api/hooks.html#ontestfinished)
 
