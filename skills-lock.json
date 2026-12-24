@@ -50,8 +50,8 @@
       "sourceType": "github"
     },
     "testing": {
-      "commit": "4842144845eea280bf6195f7710f116afa9ac2ec",
-      "computedHash": "a67b90daf20dc79161ebfb57593faef4fcdfee30d5f63274d579e8a360bfa956",
+      "commit": "380bbf9b01e9fa795c6f8cb60adc0f1659877101",
+      "computedHash": "0dddf099dde776d70e5fc5ee22fb0b3ea433dbd5c6a6bb900f75cb7a8477d2b7",
       "skillPath": "skills/testing/SKILL.md",
       "source": "imhonglu/agent-skills",
       "sourceType": "github"
