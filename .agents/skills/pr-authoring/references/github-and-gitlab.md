@@ -9,14 +9,15 @@
 
 ## GitHub
 
-[열린 PR 목록](https://cli.github.com/manual/gh_pr_list)에서 소유자와 SHA를 확인합니다. [PR 조회](https://cli.github.com/manual/gh_pr_view)로 [갱신](https://cli.github.com/manual/gh_pr_edit) 전 `body` 원문·브랜치 방향과 쓰기 후 저장 결과·`headRefOid`를 대조합니다.
+[열린 PR 목록](https://cli.github.com/manual/gh_pr_list)은 기본 30건입니다. 한도에 닿으면 `--limit`을 늘립니다. SHA를 확인하고 포크는 `headRepositoryOwner`·`headRepository`로 소스 저장소도 대조합니다. [PR 조회](https://cli.github.com/manual/gh_pr_view)로 [갱신](https://cli.github.com/manual/gh_pr_edit) 전 `body` 원문·브랜치 방향과 쓰기 후 저장 결과·`headRefOid`를 대조합니다.
 
 ```sh
-gh pr list --head "$head" --base "$base" --repo "$repo" --state open --json number,url,headRepositoryOwner,headRefOid
+gh pr list --head "$head" --base "$base" --repo "$repo" --state open --json number,url,headRepositoryOwner,headRepository,headRefOid
 gh pr view "$number" --repo "$repo" --json number,title,body,headRefName,headRefOid,isDraft,baseRefName,url,state,mergeable,statusCheckRollup
 ```
 
-[생성](https://cli.github.com/manual/gh_pr_create) 시 `--head`를 명시해 자동 푸시를 막습니다. 포크는 `--head "<owner>:<branch>"`로 지정하고 Draft에는 `--draft`를 추가합니다.
+[생성](https://cli.github.com/manual/gh_pr_create) 시 `--head`를 명시해 자동 푸시를 막습니다. Draft에는 `--draft`를 추가합니다.
+개인 사용자 포크는 `--head "<owner>:<branch>"`로 지정합니다. 조직 포크는 이 형식을 지원하지 않으므로 `gh pr create --help`와 원격 저장소 구성을 확인합니다.
 
 ```sh
 gh pr create --repo "$repo" --base "$base" --head "$head" --title "$title" --body-file - <<'EOF'
