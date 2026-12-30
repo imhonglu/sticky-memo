@@ -152,6 +152,7 @@ mod tests {
             rect,
             button,
             button_state,
+            activation_token: None,
         };
         let release = click(icon_id.clone(), MouseButton::Left, MouseButtonState::Up);
         assert!(drain_tray_events([release], &icon_id).eq([PlatformEvent::ShowHub]));
