@@ -22,7 +22,7 @@ directories = "6.0.0"
 global-hotkey = "0.11.0"
 # Linux X11·WASM 기본 피처를 제외하고 데스크톱 UI에 필요한 gpui-pre·component·assets만 활성화합니다.
 # Xcode 없는 macOS 빌드에는 gpui-pre가 활성화하는 runtime_shaders를 사용합니다.
-# https://docs.rs/crate/gpui-kit/0.13.0/source/Cargo.toml
+# https://docs.rs/crate/gpui-kit/1.1.0/source/Cargo.toml
 gpui-kit = { version = "1.1.0", default-features = false, features = [
   "gpui-pre",
   "component",
@@ -47,7 +47,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # Linux 전용 libappindicator/GTK3 기본 피처를 제외하고 Windows·macOS 네이티브 트레이만 사용합니다.
 # 참고: https://crates.io/crates/tray-icon
-tray-icon = { version = "0.28.0", default-features = false }
+tray-icon = { version = "0.29.0", default-features = false }
 # 생성 시각순으로 정렬할 수 있는 UUID v7을 메모 ID로 생성하고 Serde로 직렬화합니다.
 # https://docs.rs/uuid/latest/uuid/#crate-features
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
