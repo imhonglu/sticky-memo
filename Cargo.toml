@@ -47,7 +47,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # Linux 전용 libappindicator/GTK3 기본 피처를 제외하고 Windows·macOS 네이티브 트레이만 사용합니다.
 # 참고: https://crates.io/crates/tray-icon
-tray-icon = { version = "0.28.0", default-features = false }
+tray-icon = { version = "0.29.0", default-features = false }
 # 생성 시각순으로 정렬할 수 있는 UUID v7을 메모 ID로 생성하고 Serde로 직렬화합니다.
 # https://docs.rs/uuid/latest/uuid/#crate-features
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
