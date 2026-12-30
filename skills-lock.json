@@ -8,15 +8,15 @@
       "sourceType": "github"
     },
     "code-architecture": {
-      "commit": "1ce4cac1a9858b87d514bca25a1b879d2103208f",
-      "computedHash": "97b8f1820745939673e781ed060e64ef4aa8054e1c31e703d332838dbf01cf2b",
+      "commit": "ea69716c11ba4f52269c4f1414f2a56bc42eda66",
+      "computedHash": "4298b8478ea574b5cd497c955a295e79d81c176d0538fa287a7e4694b9fa1050",
       "skillPath": "skills/code-architecture/SKILL.md",
       "source": "imhonglu/agent-skills",
       "sourceType": "github"
     },
     "code-review": {
-      "commit": "1ce4cac1a9858b87d514bca25a1b879d2103208f",
-      "computedHash": "c735c3519e880631ea3f20e5b69cf6a2868059231103d11dd9dbd4f24952b973",
+      "commit": "ea69716c11ba4f52269c4f1414f2a56bc42eda66",
+      "computedHash": "bae4d3a9fc26c47902150a6203e8e9ed00d58ddab0d6c26a0e80ae029b3553ff",
       "skillPath": "skills/code-review/SKILL.md",
       "source": "imhonglu/agent-skills",
       "sourceType": "github"
